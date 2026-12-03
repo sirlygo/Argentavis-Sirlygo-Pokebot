@@ -68,7 +68,7 @@ def help():
     em.add_field(
         name="🎒 Your Pokémon",
         value=(
-            "`/profile` · `/summary` · `/box` · `/party view|add|remove|swap|auto`\n"
+            "`/profile` · `/summary` · `/box` (browse and swap) · `/party view|add|remove|swap|auto`\n"
             "`/moves` · `/learn` · `/evolve` · `/nickname` · `/release` · `/train`"
         ),
         inline=False,

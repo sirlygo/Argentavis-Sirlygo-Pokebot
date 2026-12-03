@@ -12,6 +12,7 @@ import discord
 from discord import app_commands
 
 import battle
+import box_view
 import classes
 import db
 import dex
@@ -247,15 +248,19 @@ def register(tree: app_commands.CommandTree) -> None:
     async def summary_cmd(interaction: discord.Interaction, pokemon: int = 1):
         await send(interaction, users.summary(interaction.user.id, pokemon))
 
-    @tree.command(name="box", description="Your full Pokémon collection")
-    async def box_cmd(interaction: discord.Interaction, page: app_commands.Range[int, 1, 500] = 1):
-        await send(interaction, users.box(interaction.user, page))
+    @tree.command(name="box", description="Browse all your Pokémon and swap them in and out of your party")
+    @app_commands.describe(search="Name, type or shiny", page="Page number")
+    async def box_cmd(interaction: discord.Interaction, search: Optional[str] = None,
+                      page: app_commands.Range[int, 1, 500] = 1):
+        view = box_view.BoxView(interaction.user, page=page, search=(search or "").strip()[:40])
+        await send(interaction, embed=view.embed(), view=view, ephemeral=True)
 
     party = app_commands.Group(name="party", description="View and edit your battle party")
 
     @party.command(name="view", description="Show your party and collection")
     async def party_view(interaction: discord.Interaction):
-        await send(interaction, users.party_action(interaction.user, "view"))
+        await send(interaction, users.party_action(interaction.user, "view"),
+                   view=box_view.PartyShortcut(interaction.user))
 
     @party.command(name="add", description="Add a Pokémon from your collection to your party")
     @app_commands.autocomplete(pokemon=collection_autocomplete)

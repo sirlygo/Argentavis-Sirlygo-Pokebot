@@ -34,6 +34,8 @@ Settings are per server (`data/guilds/<id>.json`). Without setup, Pokémon spawn
 
 ## Features
 
+* **PC box**: `/box` lists every Pokémon you own with page, sort and search (name, type or shiny). Pick one, then a
+  party slot to swap it in, or use Add to party / Remove / Make leader / Summary. `/party view` has a Manage Party button.
 * **Slash commands everywhere** with autocomplete for Pokémon, moves, abilities, items and your own collection.
   Type `/` in Discord or use `/help`.
 * **Buttons instead of reactions**: wild Pokémon have Battle / Poké Ball / Great Ball / Ultra Ball buttons and run away
