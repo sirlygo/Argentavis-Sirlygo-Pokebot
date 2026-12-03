@@ -21,11 +21,14 @@ to your test server for instant updates.
 
 A server admin (Manage Server permission) runs **`/setup`** to open the dashboard:
 
-* **✨ Quick Setup** creates a *Pokémon* category with `#wild-pokemon` (spawns), `#battle-arena` (trainer battles)
-  and `#pokemon-center` (with a getting-started guide), and wires them up.
+* **✨ Quick Setup** shows a preview first, then creates a `✦▬▬ ☆ 𝐏𝐎𝐊𝐄𝐌𝐎𝐍 ☆▬▬✦` category with `🌿〢ᴡɪʟᴅ-ᴘᴏᴋᴇᴍᴏɴ`
+  (spawns), `⚔️〢ʙᴀᴛᴛʟᴇ-ᴀʀᴇɴᴀ` (trainer battles) and `🏥〢ᴘᴏᴋᴇᴍᴏɴ-ᴄᴇɴᴛᴇʀ` (with a getting-started guide).
+  In the preview you can pick an existing category, reuse an existing channel for wild spawns, or edit the names.
 * Dropdowns pick existing **spawn channels** (up to 5), the **battle channel** and the **spawn rate** (off → very frequent).
-* **🧪 Test Spawn** makes a wild Pokémon appear right away.
-* **🗑️ Remove Mew Channels** deletes only the channels Quick Setup created (with a confirmation).
+* **🧪 Test Spawn** makes a wild Pokémon appear right away, **📘 Post Guide** posts the getting-started guide and
+  **💰 BP** sets how much each chat message earns.
+* A checklist shows what is configured and which channels Mew can't post in.
+* **🗑️ Remove** deletes only the channels Quick Setup created (with a confirmation).
 
 Settings are per server (`data/guilds/<id>.json`). Without setup, Pokémon spawn in whatever channel people chat in.
 

@@ -31,8 +31,10 @@ DEFAULTS = {
     "battle_channel": None,   # where trainer battles are posted; None = where /battle was used
     "spawn_rate": "normal",
     "bp_per_message": 1,
-    "category_id": None,      # category created by Quick Setup
+    "category_id": None,      # category used by Quick Setup
     "created_channels": [],   # channels the bot made (the only ones it will ever delete)
+    "channel_ids": {},        # wild / arena / center channels made by Quick Setup
+    "names": {},              # custom Quick Setup names; empty = defaults
 }
 
 _cache: Dict[int, dict] = {}
