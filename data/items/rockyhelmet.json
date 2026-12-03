@@ -1,0 +1,6 @@
+{
+  "name": "Rocky Helmet",
+  "price": 350,
+  "category": "held",
+  "description": "Attackers that make contact with the holder lose 1/6 of their max HP."
+}

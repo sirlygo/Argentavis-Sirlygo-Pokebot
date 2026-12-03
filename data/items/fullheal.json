@@ -1,0 +1,7 @@
+{
+  "name": "Full Heal",
+  "price": 30,
+  "cures_status": true,
+  "category": "medicine",
+  "description": "A spray-type medicine that heals all the status conditions of a single Pokémon, including confusion."
+}

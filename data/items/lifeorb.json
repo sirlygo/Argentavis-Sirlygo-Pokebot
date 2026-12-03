@@ -1,0 +1,6 @@
+{
+  "name": "Life Orb",
+  "price": 500,
+  "category": "held",
+  "description": "Boosts the holder's attacks by 30%, but it loses 1/10 of its max HP each time it attacks."
+}

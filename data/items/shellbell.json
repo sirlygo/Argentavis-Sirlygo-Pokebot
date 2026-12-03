@@ -1,0 +1,6 @@
+{
+  "name": "Shell Bell",
+  "price": 250,
+  "category": "held",
+  "description": "The holder restores HP equal to 1/8 of the damage it deals."
+}

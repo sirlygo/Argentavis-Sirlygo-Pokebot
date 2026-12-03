@@ -1,0 +1,6 @@
+{
+  "name": "Liechi Berry",
+  "price": 120,
+  "category": "berry",
+  "description": "Raises Attack when the holder's HP drops to 1/4 or less."
+}

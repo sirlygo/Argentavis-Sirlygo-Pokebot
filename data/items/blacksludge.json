@@ -1,0 +1,6 @@
+{
+  "name": "Black Sludge",
+  "price": 350,
+  "category": "held",
+  "description": "Poison types restore 1/16 of their max HP each turn. Anything else is hurt by it."
+}

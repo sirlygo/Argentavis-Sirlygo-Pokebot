@@ -1,0 +1,6 @@
+{
+  "name": "Air Balloon",
+  "price": 200,
+  "category": "held",
+  "description": "The holder floats, making it immune to Ground moves until it is hit. Single use."
+}
