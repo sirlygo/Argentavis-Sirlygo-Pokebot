@@ -17,12 +17,15 @@ def test_dashboard_pages_and_settings(bot, ash, gary):
         i = await bot.click(button(dash.view, "Quick Setup"), gary, dash)
         assert "Manage Server" in i.text()
         await bot.click(button(dash.view, "Quick Setup"), ash, dash)
+        assert "preview" in dash.embed.title and len(bot.guild._channels) == 1  # nothing made yet
+        await bot.click(button(dash.view, "Create"), ash, dash)
         names = sorted(c.name for c in bot.guild._channels.values())
-        assert {"wild-pokemon", "battle-arena", "pokemon-center"} <= set(names)
-        await bot.click(button(dash.view, "Quick Setup"), ash, dash)  # running it again reuses channels
+        assert {"🌿〢ᴡɪʟᴅ-ᴘᴏᴋᴇᴍᴏɴ", "⚔️〢ʙᴀᴛᴛʟᴇ-ᴀʀᴇɴᴀ", "🏥〢ᴘᴏᴋᴇᴍᴏɴ-ᴄᴇɴᴛᴇʀ"} <= set(names)
+        await bot.click(button(dash.view, "Quick Setup"), ash, dash)
+        await bot.click(button(dash.view, "Create"), ash, dash)  # running it again reuses channels
         assert sorted(c.name for c in bot.guild._channels.values()) == names
 
-        wild = next(c for c in bot.guild.text_channels if c.name == "wild-pokemon")
+        wild = next(c for c in bot.guild.text_channels if "ᴡɪʟᴅ" in c.name)
         chan_selects = selects(dash.view, discord.ui.ChannelSelect)
         await bot.select(chan_selects[0], [wild, bot.guild.general], ash, dash)
         assert guild_config.get(bot.guild.id)["spawn_channels"] == [wild.id, bot.guild.general.id]
@@ -54,15 +57,17 @@ def test_dashboard_pages_and_settings(bot, ash, gary):
         channel_pick, biome = selects(dash.view)
         await bot.select(biome, ["water"], ash, dash)
         assert guild_config.channel_biome(bot.guild.id, wild.id) == "water"
-        assert "Lake & Sea" in dash.embed.fields[0].value
+        assert "Lake" in dash.embed.fields[0].value
 
         # Rewards & profiles
         await bot.click(button(dash.view, "Rewards"), ash, dash)
-        bp, profiles = selects(dash.view)
-        await bot.select(bp, ["5"], ash, dash)
+        i = await bot.click(button(dash.view, "Set BP"), ash, dash)
+        await bot.submit_modal(i.response.modal, ash, dash, amount="abc")
+        assert guild_config.get(bot.guild.id)["bp_per_message"] == 1
+        await bot.submit_modal(i.response.modal, ash, dash, amount="5")
         assert guild_config.get(bot.guild.id)["bp_per_message"] == 5
-        bp, profiles = selects(dash.view)
-        await bot.select(profiles, ["separate"], ash, dash)
+        assert "Rewards:" in dash.embed.description  # stays on the same page
+        await bot.select(selects(dash.view)[0], ["separate"], ash, dash)
         assert guild_config.get(bot.guild.id)["separate_profiles"] is True
 
         # Remove only the channels Mew made

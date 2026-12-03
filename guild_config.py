@@ -43,8 +43,10 @@ DEFAULTS = {
     "timezone": "UTC",        # for day / night spawns
     "time_of_day": True,      # night brings out Dark and Ghost types, etc.
     "separate_profiles": False,  # True: this server has its own profiles, BP and Pokémon
-    "category_id": None,      # category created by Quick Setup
+    "category_id": None,      # category used by Quick Setup
     "created_channels": [],   # channels the bot made (the only ones it will ever delete)
+    "channel_ids": {},        # wild / arena / center channels made by Quick Setup
+    "names": {},              # custom Quick Setup names; empty = defaults
 }
 
 _cache: Dict[int, dict] = {}

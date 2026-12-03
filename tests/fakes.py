@@ -113,6 +113,12 @@ class FakeText(discord.TextChannel):
     async def delete(self, reason=None):
         self.guild._channels.pop(self.id, None)
 
+    async def edit(self, reason=None, name=None, category=None):
+        if name is not None:
+            self.name = name
+        if category is not None:
+            self.category_id = category.id
+
     def permissions_for(self, member):
         return discord.Permissions.all()
 
@@ -135,6 +141,10 @@ class FakeCategory(discord.CategoryChannel):
     @property
     def mention(self):
         return f"<#{self.id}>"
+
+    async def edit(self, reason=None, name=None):
+        if name is not None:
+            self.name = name
 
     async def create_text_channel(self, name, topic=None, reason=None):
         c = FakeText(self.guild, name, topic, self)
@@ -277,6 +287,7 @@ class FakeInteraction:
         self.namespace.__dict__.update(namespace)
         self.command = None
         self._original = None
+        self.app_permissions = discord.Permissions.all()
 
     async def original_response(self):
         return self._original

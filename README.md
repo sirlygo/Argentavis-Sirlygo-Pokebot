@@ -13,7 +13,7 @@ DEV_GUILD=123456789 python3 main.py  # DEV_GUILD is optional: commands appear in
 ```
 
 Invite the bot with the **`bot`** and **`applications.commands`** scopes and these permissions: View Channels, Send Messages,
-Embed Links, Read Message History, and **Manage Channels** (only needed for `/setup` → Quick Setup).
+Embed Links, Attach Files, Read Message History, and **Manage Channels** (only needed for `/setup` → Quick Setup).
 No privileged intents are needed. Global slash commands can take up to an hour to appear the first time; set `DEV_GUILD`
 to your test server for instant updates.
 
@@ -21,20 +21,22 @@ to your test server for instant updates.
 
 A server admin (Manage Server permission) runs **`/setup`** to open the dashboard:
 
-* **✨ Quick Setup** creates a *Pokémon* category with `#wild-pokemon` (spawns), `#battle-arena` (trainer battles)
-  and `#pokemon-center` (with a getting-started guide), and wires them up.
+* **✨ Quick Setup** shows a preview first, then creates a `✦▬▬ ☆ 𝐏𝐎𝐊𝐄𝐌𝐎𝐍 ☆▬▬✦` category with `🌿〢ᴡɪʟᴅ-ᴘᴏᴋᴇᴍᴏɴ`
+  (spawns), `⚔️〢ʙᴀᴛᴛʟᴇ-ᴀʀᴇɴᴀ` (trainer battles) and `🏥〢ᴘᴏᴋᴇᴍᴏɴ-ᴄᴇɴᴛᴇʀ` (with a getting-started guide).
+  In the preview you can pick an existing category, reuse an existing channel for wild spawns, or edit the names.
 * Dropdowns pick existing **spawn channels** (up to 5) and the **battle channel**.
-* **🧪 Test Spawn** makes a wild Pokémon appear right away.
-* **🗑️ Remove Mew Channels** deletes only the channels Quick Setup created (with a confirmation).
+* **🧪 Test Spawn** makes a wild Pokémon appear right away and **📘 Post Guide** posts the getting-started guide.
+* A checklist shows what is configured and which channels Mew can't post in.
+* **🗑️ Remove** deletes only the channels Quick Setup created (with a confirmation).
 
 The dashboard has four pages:
 
 | Page | Settings |
 |---|---|
-| Channels | spawn channels, battle channel, Quick Setup, Test Spawn, Remove |
+| Channels | spawn channels, battle channel, Quick Setup, Test Spawn, Post Guide, Remove |
 | Spawns | spawn rate, cooldown between spawns, a role to ping for pseudo-legendary/legendary/mythical spawns, server time zone for day/night |
 | Biomes | give each spawn channel a biome (grassland, forest, water, mountain, cave, city, volcano, tundra, mystic) |
-| Rewards | BP earned per message (0–10), and whether this server shares profiles with other servers or keeps its own |
+| Rewards | BP earned per message (0–100), and whether this server shares profiles with other servers or keeps its own |
 
 Without setup, Pokémon spawn in whatever channel people chat in.
 
@@ -56,13 +58,17 @@ and run on GitHub Actions for every push.
 
 ## Features
 
+* **PC box**: `/box` lists every Pokémon you own with page, sort and search (name, type or shiny). Pick one, then a
+  party slot to swap it in, or use Add to party / Remove / Make leader / Summary. `/party view` has a Manage Party button.
 * **Slash commands everywhere** with autocomplete for Pokémon, moves, abilities, items and your own collection.
   Type `/` in Discord or use `/help`.
 * **Buttons instead of reactions**: wild Pokémon have Battle / Poké Ball / Great Ball / Ultra Ball buttons and run away
   after 10 minutes. Battles have Fight / Pokémon / Bag / Run / Forfeit buttons, and your move menu is **private**,
   so your opponent can't see what you picked. `/battle` sends a challenge the other trainer has to **Accept**.
 * **All 1,025 Pokémon (Gen 1–9)** plus regional forms (Alolan, Galarian, Hisuian, Paldean). Megas and other battle forms are in the Pokédex.
-* **A real Pokédex**: `/dex pokemon:` shows the Pokédex entry text, category, typing, base stats, abilities (with descriptions),
+* **Pokédex device**: `/dex` draws a red Pokédex with a sprite screen and Info / Stats / Evolution / Types screens,
+  plus buttons for the previous and next number, shiny colours, other forms and the full text entry.
+* **A real Pokédex**: **📄 All details** shows the Pokédex entry text, category, typing, base stats, abilities (with descriptions),
   height/weight, gender ratio, catch rate, growth rate, EV yield, egg groups, the full evolution tree with methods,
   type weaknesses and resistances, Smogon/Showdown tier and other forms (`shiny: True` for the shiny sprite).
   `/dex` shows your seen/caught progress per generation, `/dexmissing` lists what you still need.

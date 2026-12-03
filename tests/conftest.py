@@ -31,7 +31,13 @@ def arun(coro):
 
 
 @pytest.fixture(autouse=True)
-def fresh_state(tmp_path):
+def fresh_state(tmp_path, monkeypatch):
+    import dex_view
+
+    async def no_download(url):  # tests never touch the network; the Pokédex draws a placeholder
+        return None
+    monkeypatch.setattr(dex_view, "_download", no_download)
+    monkeypatch.setattr(dex_view, "SPRITE_DIR", str(tmp_path / "sprites"))
     db.reset_connection(str(tmp_path / "test.db"))
     battle.ACTIVE_SESSIONS.clear()
     battle.USER_SESSIONS.clear()

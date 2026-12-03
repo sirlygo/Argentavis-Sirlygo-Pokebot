@@ -12,9 +12,11 @@ import discord
 from discord import app_commands
 
 import battle
+import box_view
 import classes
 import db
 import dex
+import dex_view
 import economy
 import embeds
 import encounters
@@ -232,7 +234,7 @@ def register(tree: app_commands.CommandTree) -> None:
     @app_commands.autocomplete(pokemon=species_autocomplete)
     async def dex_cmd(interaction: discord.Interaction, pokemon: Optional[str] = None, shiny: bool = False):
         if not pokemon:
-            await send(interaction, embed=embeds.dex_progress(interaction.user))
+            await dex_view.open_dex(interaction)
             return
         if pokemon.strip().isdigit():
             number = int(pokemon)
@@ -247,7 +249,7 @@ def register(tree: app_commands.CommandTree) -> None:
                 hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
                 await send(interaction, content=f"I couldn't find a Pokémon called \"{pokemon}\".{hint}", ephemeral=True)
                 return
-        await send(interaction, embed=embeds.pokedex(species, shiny=shiny, viewer_id=interaction.user.id))
+        await dex_view.open_dex(interaction, species, shiny)
 
     @tree.command(name="dexmissing", description="List Pokémon you haven't caught yet")
     @app_commands.describe(generation="Only this generation (1-9)", page="Page number")
@@ -303,15 +305,19 @@ def register(tree: app_commands.CommandTree) -> None:
     async def summary_cmd(interaction: discord.Interaction, pokemon: int = 1):
         await send(interaction, users.summary(interaction.user.id, pokemon))
 
-    @tree.command(name="box", description="Your full Pokémon collection")
-    async def box_cmd(interaction: discord.Interaction, page: app_commands.Range[int, 1, 500] = 1):
-        await send(interaction, users.box(interaction.user, page))
+    @tree.command(name="box", description="Browse all your Pokémon and swap them in and out of your party")
+    @app_commands.describe(search="Name, type or shiny", page="Page number")
+    async def box_cmd(interaction: discord.Interaction, search: Optional[str] = None,
+                      page: app_commands.Range[int, 1, 500] = 1):
+        view = box_view.BoxView(interaction.user, page=page, search=(search or "").strip()[:40])
+        await send(interaction, embed=view.embed(), view=view, ephemeral=True)
 
     party = app_commands.Group(name="party", description="View and edit your battle party")
 
     @party.command(name="view", description="Show your party and collection")
     async def party_view(interaction: discord.Interaction):
-        await send(interaction, users.party_action(interaction.user, "view"))
+        await send(interaction, users.party_action(interaction.user, "view"),
+                   view=box_view.PartyShortcut(interaction.user))
 
     @party.command(name="add", description="Add a Pokémon from your collection to your party")
     @app_commands.autocomplete(pokemon=collection_autocomplete)

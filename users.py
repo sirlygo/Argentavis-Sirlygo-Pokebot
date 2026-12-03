@@ -213,6 +213,45 @@ def swap_party_members(uid: int, slot_a: int, slot_b: int) -> Tuple[bool, str]:
     return True, "Swapped those party members."
 
 
+def set_party_slot(uid: int, mon_id: str, slot: int) -> Tuple[bool, str]:
+    """Put an owned Pokémon in a party slot, swapping or replacing whoever is there."""
+    user = ensure_user_record(uid)
+    mon = dict(roster_with_ids(uid)).get(mon_id)
+    if mon is None:
+        return False, "You don't have that Pokémon any more."
+    if not 1 <= slot <= 6:
+        return False, "Party slots go from 1 to 6."
+    # Slots follow what the player sees, so drop ids that no longer exist.
+    party = [m.instance_id for m in get_party_members(uid)]
+    index = min(slot - 1, len(party))
+    replaced = None
+    if mon_id in party:
+        current = party.index(mon_id)
+        index = min(index, len(party) - 1)
+        if current == index:
+            return False, f"{mon.get_title()} is already in slot {index + 1}."
+        party[current], party[index] = party[index], party[current]
+    elif index < len(party):
+        replaced = dict(roster_with_ids(uid))[party[index]]
+        party[index] = mon_id
+    else:
+        party.append(mon_id)
+    user["party"] = party
+    USERS[uid] = user
+    USERS.save_item(uid)
+    extra = f" {replaced.get_title()} went back to the box." if replaced else ""
+    return True, f"{mon.get_title()} is now in slot {index + 1}.{extra}"
+
+
+def remove_party_member(uid: int, mon_id: str) -> Tuple[bool, str]:
+    party = [m.instance_id for m in get_party_members(uid)]
+    if mon_id not in party:
+        return False, "That Pokémon isn't in your party."
+    user = ensure_user_record(uid)
+    user["party"] = party
+    return remove_from_party(uid, party.index(mon_id) + 1)
+
+
 def auto_fill_party(uid: int) -> Tuple[bool, str]:
     roster = roster_with_ids(uid)
     if not roster:
