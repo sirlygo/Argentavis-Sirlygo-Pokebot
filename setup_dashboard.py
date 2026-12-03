@@ -141,7 +141,7 @@ def dashboard_embed(guild: discord.Guild, note: str = "") -> discord.Embed:
     em.description = (f"{note}\n\n" if note else "") + status
 
     def line(done: bool, title: str, value: str) -> str:
-        return f"{'✅' if done else '⬜'} **{title}** — {value}"
+        return f"{'✅' if done else '➖'} **{title}** — {value}"
 
     em.add_field(name="Checklist", inline=False, value="\n".join([
         line(bool(spawns), "Spawn channels", ", ".join(spawns) if spawns else "anywhere people chat"),
