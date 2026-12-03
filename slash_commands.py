@@ -47,6 +47,20 @@ STAT_CHOICES = [app_commands.Choice(name=label, value=key) for key, label in use
 # Helpers
 # ---------------------------------------------------------------------------
 
+INVITE_PERMISSIONS = discord.Permissions(
+    view_channel=True, send_messages=True, embed_links=True, attach_files=True,
+    read_message_history=True, manage_channels=True,
+)
+INVITE_PERMISSION_NAMES = ("View Channels", "Send Messages", "Embed Links", "Attach Files",
+                           "Read Message History", "Manage Channels (only for /setup → Quick Setup)")
+
+
+def invite_url(app_id: int) -> str:
+    """The link that adds the bot (and its slash commands) to a server."""
+    return discord.utils.oauth_url(app_id, permissions=INVITE_PERMISSIONS,
+                                   scopes=("bot", "applications.commands"))
+
+
 async def send(interaction: discord.Interaction, reply: users.Reply = None, *, content: str = None,
                embed: discord.Embed = None, ephemeral: bool = False, view: discord.ui.View = None) -> None:
     if reply is not None:
@@ -211,6 +225,24 @@ def register(tree: app_commands.CommandTree) -> None:
     @tree.command(name="help", description="How to play and a list of every command")
     async def help_cmd(interaction: discord.Interaction):
         await send(interaction, embed=embeds.help(), ephemeral=True)
+
+    @tree.command(name="invite", description="Get a link to add Mew to another server")
+    async def invite_cmd(interaction: discord.Interaction):
+        app_id = getattr(interaction.client, "application_id", None) or getattr(interaction.client.user, "id", None)
+        if not app_id:
+            await send(interaction, content="I'm still starting up. Try again in a moment.", ephemeral=True)
+            return
+        url = invite_url(app_id)
+        em = discord.Embed(
+            title="📨 Invite Mew to your server",
+            description=("Press the button, pick a server you manage, and press **Authorize**.\n\n"
+                         "Then run **`/setup`** in that server to choose (or create) the spawn and battle channels."),
+            color=0xE12005,
+        )
+        em.add_field(name="Permissions Mew asks for", inline=False, value=", ".join(INVITE_PERMISSION_NAMES))
+        view = discord.ui.View()
+        view.add_item(discord.ui.Button(label="Add Mew to a server", emoji="➕", url=url))
+        await send(interaction, embed=em, view=view, ephemeral=True)
 
     @tree.command(name="dev", description="About the bot's creator and its source code")
     async def dev_cmd(interaction: discord.Interaction):

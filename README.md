@@ -14,6 +14,7 @@ DEV_GUILD=123456789 python3 main.py  # DEV_GUILD is optional: commands appear in
 
 Invite the bot with the **`bot`** and **`applications.commands`** scopes and these permissions: View Channels, Send Messages,
 Embed Links, Attach Files, Read Message History, and **Manage Channels** (only needed for `/setup` → Quick Setup).
+Once the bot is running, **`/invite`** gives a ready-made link with exactly these permissions.
 No privileged intents are needed. Global slash commands can take up to an hour to appear the first time; set `DEV_GUILD`
 to your test server for instant updates.
 
@@ -119,6 +120,7 @@ python3 tools/build_data.py /tmp/showdown.json
 
 #### 3.0.0
 
+* `/invite` gives a link to add Mew to another server
 * Buttons keep working after a restart: battles, wild Pokémon, challenges and trades are saved and restored
 * Storage moved from JSON files to SQLite (old files are imported automatically)
 * Automated tests and a GitHub Actions workflow

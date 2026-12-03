@@ -252,3 +252,19 @@ def test_egg_timer(bot, ash):
         i = await bot.run(ash, "egg", seconds=2)
         assert i.sent
     arun(go())
+
+
+def test_invite_link(bot, ash):
+    import urllib.parse
+
+    async def go():
+        bot.client.application_id = 424242
+        msg = (await bot.run(ash, "invite")).sent[0]
+        assert msg.ephemeral and "/setup" in msg.embed.description
+        url = msg.view.children[0].url
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        assert query["client_id"] == ["424242"]
+        assert set(query["scope"][0].split()) == {"bot", "applications.commands"}
+        perms = discord.Permissions(int(query["permissions"][0]))
+        assert perms.send_messages and perms.manage_channels and perms.attach_files and not perms.administrator
+    arun(go())

@@ -90,7 +90,8 @@ def help():
                  inline=False)
     em.add_field(name="🛒 Shop", value="`/shop` · `/buy` · `/bag`", inline=False)
     em.add_field(name="🏆 More", value="`/leaderboard` · `/roll` · `/egg` · `/dev`", inline=False)
-    em.add_field(name="🛠️ Admins", value="`/setup` server dashboard · `/admin spawn`", inline=False)
+    em.add_field(name="🛠️ Admins", value="`/setup` server dashboard · `/admin spawn` · `/invite` add Mew to another server",
+                 inline=False)
     return em
 
 
