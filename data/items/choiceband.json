@@ -1,0 +1,6 @@
+{
+  "name": "Choice Band",
+  "price": 500,
+  "category": "held",
+  "description": "Boosts Attack by 50%, but the holder can only use the first move it picks until it switches out."
+}

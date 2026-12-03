@@ -1,0 +1,6 @@
+{
+  "name": "Oran Berry",
+  "price": 15,
+  "category": "berry",
+  "description": "Restores 10 HP when the holder's HP drops to half or less."
+}

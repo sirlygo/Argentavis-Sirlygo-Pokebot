@@ -19,8 +19,14 @@ import economy
 import embeds
 import encounters
 import guild_config
+import gyms
+import quests
+import ranked
 import setup_dashboard
+import spawns
+import trade
 import users
+from views import ScopedView
 from discobot_modules import action_timers
 from discobot_modules.action_timers import Action_Timer
 from discobot_modules.graphics import moon_bar
@@ -114,6 +120,17 @@ async def bag_item_autocomplete(interaction: discord.Interaction, current: str):
     return choices[:25]
 
 
+async def holdable_autocomplete(interaction: discord.Interaction, current: str):
+    uid = interaction.user.id
+    choices = []
+    for key in users.holdable_items(uid):
+        item = db.ITEMS[key]
+        label = f"{item['name']} ×{db.USERS[uid]['items'][key]}"
+        if _rank(label, current) is not None:
+            choices.append(app_commands.Choice(name=label, value=key))
+    return choices[:25]
+
+
 async def collection_autocomplete(interaction: discord.Interaction, current: str):
     return [app_commands.Choice(name=label, value=idx) for label, idx in users.collection_choices(interaction.user.id, current)]
 
@@ -135,6 +152,44 @@ def _is_owner(user) -> bool:
     return user.id in BOT_OWNERS
 
 
+def _can_edit_economy(interaction: discord.Interaction) -> bool:
+    """Bot owners always; server admins too when the server keeps its own profiles."""
+    if _is_owner(interaction.user):
+        return True
+    perms = getattr(interaction.user, "guild_permissions", None)
+    is_admin = bool(perms and (perms.manage_guild or perms.administrator))
+    return is_admin and db.current_scope() != db.GLOBAL_SCOPE
+
+
+ECONOMY_DENIED = ("Only bot owners can do that here, because profiles in this server are shared with other servers. "
+                  "Server admins can do it if the server switches to separate profiles in `/setup`.")
+
+GYM_CHOICES = [app_commands.Choice(name=f"{g.name} ({g.type})", value=g.key) for g in gyms.GYMS]
+GYM_CHOICES.append(app_commands.Choice(name="Pokémon League (Elite Four & Champion)", value="league"))
+
+
+class QuestView(ScopedView):
+    def __init__(self, owner_id: int):
+        super().__init__(timeout=600)
+        self.owner_id = owner_id
+
+    async def check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message("These aren't your quests. Use `/quests`.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Claim rewards", emoji="🎁", style=discord.ButtonStyle.success)
+    async def claim(self, interaction: discord.Interaction, button: discord.ui.Button):
+        bp, items, names = quests.claim(interaction.user.id)
+        if not names:
+            note = "Nothing to claim yet. Keep going!"
+        else:
+            gifts = [f"{qty}× {db.ITEMS[k]['name']}" for k, qty in items.items() if k in db.ITEMS]
+            note = f"🎁 Claimed {len(names)} quest(s): **+{bp} BP**" + (f", {', '.join(gifts)}" if gifts else "")
+        await interaction.response.edit_message(embed=quests.quests_embed(interaction.user, note), view=self)
+
+
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
@@ -143,7 +198,8 @@ def register(tree: app_commands.CommandTree) -> None:
     """Attach every command to the tree."""
 
     async def _register_user(interaction: discord.Interaction) -> bool:
-        # Everyone who uses a command gets a profile automatically.
+        # Pick this server's profiles (shared or separate), and give everyone a profile automatically.
+        db.use_guild(interaction.guild_id)
         users.register(interaction.user)
         return True
 
@@ -313,12 +369,64 @@ def register(tree: app_commands.CommandTree) -> None:
     async def release_cmd(interaction: discord.Interaction, pokemon: int, confirm: bool = False):
         await send(interaction, users.release(interaction.user.id, pokemon, confirm))
 
+    @tree.command(name="hold", description="Give one of your Pokémon a held item or berry from your bag")
+    @app_commands.describe(pokemon="Which Pokémon", item="Held item or berry from your bag")
+    @app_commands.autocomplete(pokemon=collection_autocomplete, item=holdable_autocomplete)
+    async def hold_cmd(interaction: discord.Interaction, pokemon: int, item: str):
+        await send(interaction, users.give_item(interaction.user.id, pokemon, item))
+
+    @tree.command(name="takeitem", description="Take a Pokémon's held item and put it back in your bag")
+    @app_commands.autocomplete(pokemon=collection_autocomplete)
+    async def takeitem_cmd(interaction: discord.Interaction, pokemon: int):
+        await send(interaction, users.take_item(interaction.user.id, pokemon))
+
+    # -- Trading, daily & quests ----------------------------------------
+    @tree.command(name="trade", description="Trade Pokémon and BP with another trainer")
+    @app_commands.describe(partner="Who to trade with", pokemon="Pokémon you're offering (optional, you can set it later)",
+                           bp="BP you're offering (optional)")
+    @app_commands.autocomplete(pokemon=collection_autocomplete)
+    @app_commands.guild_only()
+    async def trade_cmd(interaction: discord.Interaction, partner: discord.Member, pokemon: Optional[int] = None,
+                        bp: app_commands.Range[int, 0, 1_000_000] = 0):
+        error = await trade.start(interaction, partner, pokemon, bp)
+        if error:
+            await send(interaction, content=error, ephemeral=True)
+
+    @tree.command(name="daily", description="Claim your daily reward (come back every day to build a streak)")
+    async def daily_cmd(interaction: discord.Interaction):
+        ok, embed = quests.claim_daily(interaction.user.id)
+        await send(interaction, embed=embed, ephemeral=not ok)
+
+    @tree.command(name="quests", description="Your daily and weekly quests")
+    async def quests_cmd(interaction: discord.Interaction):
+        await send(interaction, embed=quests.quests_embed(interaction.user), view=QuestView(interaction.user.id),
+                   ephemeral=True)
+
+    # -- Gyms --------------------------------------------------------------
+    gym = app_commands.Group(name="gym", description="Gym leaders, the Elite Four and the Champion")
+
+    @gym.command(name="list", description="Gyms, your badges and the Pokémon League")
+    async def gym_list(interaction: discord.Interaction):
+        await send(interaction, embed=gyms.gyms_embed(interaction.user))
+
+    @gym.command(name="challenge", description="Battle the next gym leader (or pick one to rematch, or the League)")
+    @app_commands.describe(leader="Leave empty for your next gym, or the League once you have 8 badges")
+    @app_commands.choices(leader=GYM_CHOICES)
+    async def gym_challenge(interaction: discord.Interaction, leader: Optional[app_commands.Choice[str]] = None):
+        error = await gyms.challenge(interaction, leader.value if leader else None)
+        if error:
+            await send(interaction, content=error, ephemeral=True)
+
+    tree.add_command(gym)
+
     # -- Shop ------------------------------------------------------------
     @tree.command(name="shop", description="The PokéMart")
     @app_commands.choices(category=[
         app_commands.Choice(name="Poké Balls & Medicine", value="main"),
         app_commands.Choice(name="Poké Balls", value="ball"),
         app_commands.Choice(name="Medicine", value="medicine"),
+        app_commands.Choice(name="Held items", value="held"),
+        app_commands.Choice(name="Berries", value="berry"),
         app_commands.Choice(name="Evolution items", value="evolution"),
     ])
     async def shop_cmd(interaction: discord.Interaction, category: Optional[app_commands.Choice[str]] = None):
@@ -342,15 +450,17 @@ def register(tree: app_commands.CommandTree) -> None:
 
     # -- Battles ---------------------------------------------------------
     @tree.command(name="battle", description="Challenge another trainer to a battle")
-    @app_commands.describe(opponent="Who to challenge", level="Set every Pokémon to this level for a fair fight")
+    @app_commands.describe(opponent="Who to challenge", level="Set every Pokémon to this level for a fair fight",
+                           ranked_battle="Ranked: everyone at Lv50, no bag items, and your rating changes")
     @app_commands.choices(level=[
         app_commands.Choice(name="Lv 50 (VGC style)", value=50),
         app_commands.Choice(name="Lv 100 (Showdown style)", value=100),
         app_commands.Choice(name="Lv 5 (Little Cup)", value=5),
     ])
+    @app_commands.rename(ranked_battle="ranked")
     @app_commands.guild_only()
     async def battle_cmd(interaction: discord.Interaction, opponent: discord.Member,
-                         level: Optional[app_commands.Choice[int]] = None):
+                         level: Optional[app_commands.Choice[int]] = None, ranked_battle: bool = False):
         me = interaction.user
         if opponent.id == me.id:
             await send(interaction, content="You can't battle yourself!", ephemeral=True)
@@ -373,12 +483,15 @@ def register(tree: app_commands.CommandTree) -> None:
             return
         config = guild_config.get(interaction.guild_id)
         arena = interaction.guild.get_channel(config.get("battle_channel") or 0) or interaction.channel
-        lvl = level.value if level else None
-        view = battle.ChallengeView(me, opponent, lvl, arena)
+        lvl = ranked.RANKED_LEVEL if ranked_battle else (level.value if level else None)
+        view = battle.ChallengeView(me, opponent, lvl, arena, ranked=ranked_battle)
         rules = f" (all Pokémon at Lv{lvl})" if lvl else ""
+        if ranked_battle:
+            mine, theirs = ranked.stats(me.id)["rating"], ranked.stats(opponent.id)["rating"]
+            rules = f" in a **ranked** match ({me.display_name} {mine} vs {opponent.display_name} {theirs}, Lv50, no bag items)"
         await send(interaction, content=f"{opponent.mention}, **{me.display_name}** challenges you to a battle{rules}! "
                                         "You have 2 minutes to accept.", view=view)
-        view.message = await interaction.original_response()
+        view.attach(await interaction.original_response())
 
     @tree.command(name="forfeit", description="Give up your current battle")
     async def forfeit_cmd(interaction: discord.Interaction):
@@ -394,11 +507,14 @@ def register(tree: app_commands.CommandTree) -> None:
         app_commands.Choice(name="Pokédex completion", value="dex"),
         app_commands.Choice(name="Most wins", value="wins"),
         app_commands.Choice(name="Best win rate", value="wlr"),
+        app_commands.Choice(name="Ranked rating", value="ranked"),
+        app_commands.Choice(name="Gym badges & Champions", value="badges"),
     ])
     async def leaderboard_cmd(interaction: discord.Interaction, board: Optional[app_commands.Choice[str]] = None):
         boards = {
             "bp": embeds.leaderboard_bp, "mons": embeds.leaderboard_most_mons, "dex": embeds.leaderboard_dex,
             "wins": embeds.leaderboard_wins, "wlr": embeds.leaderboard_wlr,
+            "ranked": embeds.leaderboard_ranked, "badges": embeds.leaderboard_badges,
         }
         await send(interaction, embed=boards[board.value if board else "bp"]())
 
@@ -446,29 +562,30 @@ def register(tree: app_commands.CommandTree) -> None:
                 await send(interaction, content="Unknown Pokémon.", ephemeral=True)
                 return
             mon = classes.Individual(species, level=classes._wild_level(species), shiny=True if shiny else None)
-        elif shiny:
-            mon = classes.random_encounter()
-            mon.shiny = True
         channel = encounters.pick_spawn_channel(interaction.guild, interaction.channel)
-        message = await encounters.new_encounter(channel, mon)
+        spawn = None
+        if mon is None:
+            spawn = spawns.roll_for_channel(interaction.guild_id, channel.id)
+            if shiny:
+                spawn.mon.shiny = True
+        message = await encounters.new_encounter(channel, mon, spawn=spawn)
         await send(interaction, content=f"Spawned: {message.jump_url}", ephemeral=True)
 
-    @admin.command(name="givebp", description="(Bot owners) Give or take BP")
+    @admin.command(name="givebp", description="Give or take BP (bot owners, or admins in separate-profile servers)")
     async def admin_givebp(interaction: discord.Interaction, trainer: discord.Member, amount: int):
-        if not _is_owner(interaction.user):
-            await send(interaction, content="Only bot owners can change BP, since profiles are shared across servers.",
-                       ephemeral=True)
+        if not _can_edit_economy(interaction):
+            await send(interaction, content=ECONOMY_DENIED, ephemeral=True)
             return
         users.register(trainer)
         total = users.adjust_bp(trainer.id, amount)
         await send(interaction, content=f"{trainer.display_name} now has {total} BP.", ephemeral=True)
 
-    @admin.command(name="giveitem", description="(Bot owners) Give items")
+    @admin.command(name="giveitem", description="Give items (bot owners, or admins in separate-profile servers)")
     @app_commands.autocomplete(item=item_autocomplete)
     async def admin_giveitem(interaction: discord.Interaction, trainer: discord.Member, item: str,
                              quantity: app_commands.Range[int, 1, 999] = 1):
-        if not _is_owner(interaction.user):
-            await send(interaction, content="Only bot owners can give items.", ephemeral=True)
+        if not _can_edit_economy(interaction):
+            await send(interaction, content=ECONOMY_DENIED, ephemeral=True)
             return
         key, _ = economy.resolve_item(item)
         if not key:
@@ -478,13 +595,13 @@ def register(tree: app_commands.CommandTree) -> None:
         economy.user_gain_item(trainer.id, key, quantity)
         await send(interaction, content=f"Gave {quantity}× {db.ITEMS[key]['name']} to {trainer.display_name}.", ephemeral=True)
 
-    @admin.command(name="givepokemon", description="(Bot owners) Give a Pokémon")
+    @admin.command(name="givepokemon", description="Give a Pokémon (bot owners, or admins in separate-profile servers)")
     @app_commands.autocomplete(pokemon=species_autocomplete)
     async def admin_givepokemon(interaction: discord.Interaction, trainer: discord.Member, pokemon: str,
                                 level: app_commands.Range[int, 1, 100] = 5, shiny: bool = False,
                                 nickname: Optional[str] = None):
-        if not _is_owner(interaction.user):
-            await send(interaction, content="Only bot owners can create Pokémon.", ephemeral=True)
+        if not _can_edit_economy(interaction):
+            await send(interaction, content=ECONOMY_DENIED, ephemeral=True)
             return
         species = classes.Species.load_index(pokemon)
         if species is None:
@@ -492,7 +609,7 @@ def register(tree: app_commands.CommandTree) -> None:
             return
         users.register(trainer)
         mon = classes.Individual(species, nickname=nickname, level=level, shiny=True if shiny else None)
-        users.catch_pokemon(trainer.id, mon, "pokeball")
+        users.catch_pokemon(trainer.id, mon, "pokeball", count_quest=False)
         await send(interaction, content=f"Gave {mon.display()} to {trainer.display_name}.", ephemeral=True)
 
     @admin.command(name="save", description="(Bot owners) Save the database to disk")

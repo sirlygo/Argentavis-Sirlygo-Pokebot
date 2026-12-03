@@ -9,3 +9,7 @@ bujo.txt
 fiverr readme.txtnode_modules/
 package-lock.json
 data/guilds/*.json
+data/mewbot.db
+data/mewbot.db-*
+tests/_session.db*
+.pytest_cache/

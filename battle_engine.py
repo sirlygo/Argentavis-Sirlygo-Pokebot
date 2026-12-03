@@ -16,12 +16,18 @@ Implemented:
 - Weather: sun, rain, sand, snow (from moves and abilities)
 - PP and Struggle, switching, items (potions, status heals, Poké Balls),
   Gen 3-4 catch formula with shakes, fleeing formula
+- Held items: Leftovers, Life Orb, Choice items, Focus Sash, Assault Vest,
+  Eviolite, type boosters, berries and more (see HELD_ITEM_* below).
+  Items used up in battle are reported in BattleMon.consumed_item.
 """
 from __future__ import annotations
 
+import json
 import math
+import os
 import random
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import classes
@@ -77,6 +83,39 @@ STATUS_IMMUNE_ABILITIES = {
 }
 CONTACT_STATUS_ABILITIES = {"Static": "par", "Flame Body": "brn", "Poison Point": "psn"}
 
+# Held items ---------------------------------------------------------------
+TYPE_BOOST_ITEMS = {
+    "charcoal": "Fire", "mysticwater": "Water", "miracleseed": "Grass", "magnet": "Electric",
+    "nevermeltice": "Ice", "blackbelt": "Fighting", "poisonbarb": "Poison", "softsand": "Ground",
+    "sharpbeak": "Flying", "twistedspoon": "Psychic", "silverpowder": "Bug", "hardstone": "Rock",
+    "spelltag": "Ghost", "dragonfang": "Dragon", "blackglasses": "Dark", "metalcoat": "Steel",
+    "silkscarf": "Normal", "fairyfeather": "Fairy",
+}
+CHOICE_ITEMS = {"choiceband", "choicespecs", "choicescarf"}
+STATUS_BERRIES = {
+    "cheriberry": {"par"}, "chestoberry": {"slp"}, "pechaberry": {"psn", "tox"}, "rawstberry": {"brn"},
+    "aspearberry": {"frz"},
+}
+PINCH_BERRIES = {"liechiberry": "atk", "ganlonberry": "def", "salacberry": "spe", "petayaberry": "spa",
+                 "apicotberry": "spd"}
+FLINCH_ITEMS = {"kingsrock", "razorfang"}
+CRIT_ITEMS = {"scopelens", "razorclaw"}
+UNREMOVABLE_ABILITIES = {"Sticky Hold"}
+
+
+def _always_spend(uid, key) -> bool:
+    return True
+
+
+@lru_cache(maxsize=None)
+def default_item_lookup(key: str) -> dict:
+    """Item data straight from data/items/<key>.json (the bot passes its own cached lookup)."""
+    try:
+        with open(os.path.join(dex.DATA_DIR, "items", f"{key}.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"name": key}
+
 
 def stage_multiplier(stage: int) -> float:
     stage = max(-6, min(6, stage))
@@ -111,7 +150,9 @@ class BattleMon:
         self.types = list(individual.species.types)
         self.pp = {m: max(1, int(dex.get_move(m).get("pp", 5) * 8 / 5)) for m in individual.moves if dex.get_move(m)}
         self.participated = False
-        self.faced: set = set()
+        self.faced: set = set()  # opposing BattleMons this one battled (for experience)
+        self.item: Optional[str] = getattr(individual, "held_item", None) or None
+        self.consumed_item: Optional[str] = None  # set when a berry, Focus Sash etc. is used up
         self.reset_volatiles()
 
     def reset_volatiles(self) -> None:
@@ -125,6 +166,7 @@ class BattleMon:
         self.leech_seed = False
         self.focus_energy = False
         self.flash_fire = False
+        self.choice_lock: Optional[str] = None
         self.toxic_counter = 1 if self.status == "tox" else 0
 
     @property
@@ -158,9 +200,25 @@ class BattleMon:
         return amount
 
     def heal(self, amount: int) -> int:
+        if self.fainted:
+            return 0
         before = self.hp
         self.hp = min(self.max_hp, self.hp + max(0, int(amount)))
         return self.hp - before
+
+    @property
+    def held(self) -> Optional[str]:
+        """The held item if it currently has an effect (Klutz turns items off)."""
+        if self.ability == "Klutz":
+            return None
+        return self.item
+
+    def consume_item(self) -> Optional[str]:
+        used = self.item
+        if used:
+            self.consumed_item = used
+            self.item = None
+        return used
 
 
 class Side:
@@ -198,8 +256,8 @@ class BattleEngine:
     ):
         self.sides = [side_a, side_b]
         self.battle_type = battle_type
-        self.spend_item = spend_item or (lambda uid, key: True)
-        self.item_lookup = item_lookup or (lambda key: {"name": key})
+        self.spend_item = spend_item or _always_spend
+        self.item_lookup = item_lookup or default_item_lookup
         self.turn = 1
         self.weather: Optional[str] = None
         self.weather_turns = 0
@@ -219,6 +277,7 @@ class BattleEngine:
                        else f"A wild {side.active.individual.display()} appeared!")
         for idx in self._speed_order():
             out.extend(self._on_switch_in(idx))
+        out.extend(self._all_item_triggers())
         self._mark_faced()
         self.log.extend(out)
         return out
@@ -232,8 +291,8 @@ class BattleEngine:
     def _mark_faced(self) -> None:
         a, b = self.sides[0].active, self.sides[1].active
         if not a.fainted and not b.fainted:
-            a.faced.add(id(b))
-            b.faced.add(id(a))
+            a.faced.add(b)
+            b.faced.add(a)
             a.participated = True
             b.participated = True
 
@@ -259,6 +318,8 @@ class BattleEngine:
         boosts = {"Swift Swim": "rain", "Chlorophyll": "sun", "Sand Rush": "sand", "Slush Rush": "snow"}
         if boosts.get(mon.ability) and boosts[mon.ability] == self.weather:
             speed *= 2
+        if mon.held == "choicescarf":
+            speed *= 1.5
         return speed
 
     def locked_action(self, side_idx: int) -> Optional[Action]:
@@ -272,7 +333,14 @@ class BattleEngine:
 
     def usable_moves(self, side_idx: int) -> List[dict]:
         mon = self.sides[side_idx].active
-        return [m for m in mon.moves() if mon.pp.get(m["id"], 0) > 0]
+        moves = [m for m in mon.moves() if mon.pp.get(m["id"], 0) > 0]
+        if mon.choice_lock and mon.held in CHOICE_ITEMS:
+            locked = [m for m in moves if m["id"] == mon.choice_lock]
+            if locked:
+                return locked
+        if mon.held == "assaultvest":
+            moves = [m for m in moves if m["category"] != "Status"]
+        return moves
 
     # ------------------------------------------------------------------- AI
     def choose_ai_action(self, side_idx: int) -> Action:
@@ -316,6 +384,8 @@ class BattleEngine:
         eff = self._effectiveness(move, foe)
         if self._ability_absorbs(foe, move["type"]):
             eff = 0
+        if move["type"] == "Ground" and foe.held == "airballoon":
+            eff = 0
         stab = 1.5 if move["type"] in me.types else 1.0
         atk = me.stats["atk"] if move["category"] == "Physical" else me.stats["spa"]
         acc = 100 if move.get("accuracy") is True else move.get("accuracy", 100)
@@ -344,6 +414,7 @@ class BattleEngine:
         side.needs_switch = False
         side.active.reset_volatiles()
         out.extend(self._on_switch_in(side_idx))
+        out.extend(self._all_item_triggers())
         self._mark_faced()
         self.log.extend(out)
         return out
@@ -368,7 +439,13 @@ class BattleEngine:
             else:
                 move = dex.get_move(action.move_id) if action.move_id not in ("__recharge__", None) else None
                 pri = move.get("priority", 0) if move else 0
-            return (pri, self.effective_speed(self.sides[idx].active), random.random())
+            return (pri, quick.get(idx, False), self.effective_speed(self.sides[idx].active), random.random())
+
+        quick = {}
+        for idx, action in actions.items():
+            mon = self.sides[idx].active
+            if action.kind == "move" and mon.held == "quickclaw" and random.random() < 0.2:
+                quick[idx] = True
 
         ordered = sorted(actions.items(), key=order_key, reverse=True)
         for idx, action in ordered:
@@ -385,9 +462,11 @@ class BattleEngine:
                 if side.active.fainted or side.needs_switch:
                     continue
                 out.extend(self._use_move(idx, action.move_id))
+            out.extend(self._all_item_triggers())
             self._check_faints(out)
         if not self.finished:
             out.extend(self._end_of_turn())
+            out.extend(self._all_item_triggers())
             self._check_faints(out)
         self.turn += 1
         self.log.extend(out)
@@ -491,6 +570,11 @@ class BattleEngine:
         move = dex.get_move(move_id) if move_id else None
         if move is None:
             move = dex.get_move("struggle")
+        if (user.choice_lock and user.held in CHOICE_ITEMS and move["id"] != user.choice_lock
+                and user.charging is None and user.pp.get(user.choice_lock, 0) > 0):
+            move = dex.get_move(user.choice_lock)  # locked in by its Choice item
+        if user.held == "assaultvest" and move["category"] == "Status":
+            return out + [f"{user.name} can't use status moves while holding an Assault Vest!"]
         if user.status == "frz":
             if random.random() < 0.2 or (move.get("flags") and "defrost" in move["flags"]):
                 user.status = None
@@ -526,6 +610,8 @@ class BattleEngine:
                     return out + [f"{user.name} has no PP left for {move['name']}!"]
             else:
                 user.pp[move["id"]] -= 1
+            if user.held in CHOICE_ITEMS and not user.choice_lock and move["id"] != "struggle":
+                user.choice_lock = move["id"]
 
         # Two-turn moves
         flags = move.get("flags", [])
@@ -594,6 +680,8 @@ class BattleEngine:
             chance *= 1.3
         if user.ability == "Hustle" and move["category"] == "Physical":
             chance *= 0.8
+        if foe.held == "brightpowder":
+            chance *= 0.9
         return random.random() * 100 < chance
 
     def _effectiveness(self, move: dict, foe: BattleMon) -> float:
@@ -616,6 +704,8 @@ class BattleEngine:
         if move["id"] == "struggle":
             eff = 1.0
         if move.get("ohko") == "Ice" and "Ice" in foe.types:
+            eff = 0
+        if move["type"] == "Ground" and foe.held == "airballoon" and move["id"] != "thousandarrows":
             eff = 0
         if eff == 0:
             return [f"It doesn't affect {foe.name}..."]
@@ -655,7 +745,14 @@ class BattleEngine:
             if foe.ability == "Sturdy" and foe.hp == foe.max_hp and dmg >= foe.hp:
                 dmg = foe.hp - 1
                 out.append(f"{foe.name} endured the hit with Sturdy!")
+            elif foe.held == "focussash" and foe.hp == foe.max_hp and dmg >= foe.hp and foe.max_hp > 1:
+                dmg = foe.hp - 1
+                foe.consume_item()
+                out.append(f"{foe.name} hung on using its Focus Sash!")
             dealt = foe.damage(dmg)
+            if dealt and foe.held == "airballoon":
+                foe.consume_item()
+                out.append(f"{foe.name}'s Air Balloon popped!")
             total += dealt
             landed += 1
             crit_any = crit_any or crit
@@ -693,6 +790,8 @@ class BattleEngine:
             out.append(f"{user.name} cut its own HP! (-{recoil} HP)")
         if move.get("selfdestruct") == "always":
             user.hp = 0
+        if total and not user.fainted:
+            out.extend(self._after_hit_items(user, foe, move, total))
 
         # Secondary effects
         if not foe.fainted and total and foe.ability != "Shield Dust":
@@ -710,6 +809,9 @@ class BattleEngine:
                     out.extend(self._apply_boosts(foe, sec["boosts"], source=user))
                 if sec.get("self", {}).get("boosts"):
                     out.extend(self._apply_boosts(user, sec["self"]["boosts"]))
+        if (total and not foe.fainted and user.held in FLINCH_ITEMS and not foe.flinch
+                and foe.ability != "Inner Focus" and random.random() < 0.1):
+            foe.flinch = True
         self_effect = move.get("self") or {}
         if total and self_effect.get("boosts"):
             out.extend(self._apply_boosts(user, self_effect["boosts"]))
@@ -746,6 +848,9 @@ class BattleEngine:
         if foe.ability in ("Rough Skin", "Iron Barbs") and user.ability != "Magic Guard":
             dmg = user.damage(max(1, user.max_hp // 8))
             out.append(f"{user.name} was hurt by {foe.name}'s {foe.ability}! (-{dmg} HP)")
+        if foe.held == "rockyhelmet" and user.ability != "Magic Guard" and not user.fainted:
+            dmg = user.damage(max(1, user.max_hp // 6))
+            out.append(f"{user.name} was hurt by {foe.name}'s Rocky Helmet! (-{dmg} HP)")
         return out
 
     def _calc_damage(self, user: BattleMon, foe: BattleMon, move: dict, eff: float) -> Tuple[int, bool]:
@@ -782,9 +887,19 @@ class BattleEngine:
             power *= 1.5
         if user.flash_fire and move["type"] == "Fire":
             power *= 1.5
+        item = user.held
+        if item and TYPE_BOOST_ITEMS.get(item) == move["type"]:
+            power *= 1.2
+        if item == "muscleband" and move["category"] == "Physical":
+            power *= 1.1
+        if item == "wiseglasses" and move["category"] == "Special":
+            power *= 1.1
+        if move["id"] == "knockoff" and self._removable_item(foe):
+            power *= 1.5
 
         # Critical hit
-        crit_stage = (move.get("critRatio", 1) - 1) + (2 if user.focus_energy else 0) + (1 if user.ability == "Super Luck" else 0)
+        crit_stage = ((move.get("critRatio", 1) - 1) + (2 if user.focus_energy else 0)
+                      + (1 if user.ability == "Super Luck" else 0) + (1 if user.held in CRIT_ITEMS else 0))
         crit = bool(move.get("willCrit")) or random.random() < [1 / 24, 1 / 8, 1 / 2, 1, 1][min(4, max(0, crit_stage))]
         if foe.ability in ("Battle Armor", "Shell Armor"):
             crit = False
@@ -827,6 +942,14 @@ class BattleEngine:
             dfn *= 1.5
         if foe.ability == "Fur Coat" and def_key == "def":
             dfn *= 2
+        if user.held == "choiceband" and atk_key == "atk" and attacker is user:
+            atk *= 1.5
+        if user.held == "choicespecs" and atk_key == "spa" and attacker is user:
+            atk *= 1.5
+        if foe.held == "assaultvest" and def_key == "spd":
+            dfn *= 1.5
+        if foe.held == "eviolite" and foe.individual.species.data.get("evos"):
+            dfn *= 1.5
         if self.weather == "sand" and "Rock" in foe.types and def_key == "spd":
             dfn *= 1.5
         if self.weather == "snow" and "Ice" in foe.types and def_key == "def":
@@ -856,6 +979,10 @@ class BattleEngine:
             dmg = math.floor(dmg * 0.5)
         if foe.ability == "Ice Scales" and not physical:
             dmg = math.floor(dmg * 0.5)
+        if user.held == "expertbelt" and eff > 1:
+            dmg = math.floor(dmg * 1.2)
+        if user.held == "lifeorb":
+            dmg = math.floor(dmg * 1.3)
         return max(1, int(dmg)), crit
 
     def _variable_power(self, user: BattleMon, foe: BattleMon, move: dict, power: float) -> float:
@@ -900,7 +1027,7 @@ class BattleEngine:
         if mid in ("storedpower", "powertrip"):
             return 20 + 20 * sum(max(0, v) for v in user.boosts.values())
         if mid == "acrobatics":
-            return power * 2  # no held items in this bot
+            return power * 2 if not user.item else power
         if mid == "weatherball" and self.weather:
             return power * 2
         if mid in ("solarbeam", "solarblade") and self.weather in ("rain", "sand", "snow"):
@@ -1008,6 +1135,18 @@ class BattleEngine:
             avg = (user.hp + foe.hp) // 2
             user.hp, foe.hp = min(user.max_hp, avg), min(foe.max_hp, avg)
             return ["The battlers shared their pain!"]
+        if mid in ("trick", "switcheroo"):
+            if (not user.item and not foe.item) or foe.ability in UNREMOVABLE_ABILITIES:
+                return ["But it failed!"]
+            user.item, foe.item = foe.item, user.item
+            user.choice_lock = None
+            foe.choice_lock = None
+            out = [f"{user.name} switched items with its target!"]
+            if user.item:
+                out.append(f"{user.name} obtained {self._item_name(user.item)}.")
+            if foe.item:
+                out.append(f"{foe.name} obtained {self._item_name(foe.item)}.")
+            return out
         if mid == "bellydrum":
             if user.hp <= user.max_hp // 2 or user.boosts["atk"] >= 6:
                 return ["But it failed!"]
@@ -1106,7 +1245,97 @@ class BattleEngine:
                 out.extend(self._apply_boosts(mon, {"spe": 1}))
             if not mon.fainted and mon.ability == "Rain Dish" and self.weather == "rain":
                 mon.heal(mon.max_hp // 16)
+            if not mon.fainted and mon.held == "leftovers" and mon.hp < mon.max_hp:
+                healed = mon.heal(max(1, mon.max_hp // 16))
+                out.append(f"{mon.name} restored a little HP using its Leftovers. (+{healed} HP)")
+            elif not mon.fainted and mon.held == "blacksludge":
+                if "Poison" in mon.types:
+                    if mon.hp < mon.max_hp:
+                        healed = mon.heal(max(1, mon.max_hp // 16))
+                        out.append(f"{mon.name} restored a little HP using its Black Sludge. (+{healed} HP)")
+                elif not magic_guard:
+                    dmg = mon.damage(max(1, mon.max_hp // 8))
+                    out.append(f"{mon.name} is hurt by its Black Sludge! (-{dmg} HP)")
         return out
+
+    # ------------------------------------------------------------ held items
+    def _item_name(self, key: Optional[str]) -> str:
+        if not key:
+            return "nothing"
+        return (self.item_lookup(key) or {}).get("name", key)
+
+    @staticmethod
+    def _removable_item(mon: BattleMon) -> bool:
+        return bool(mon.item) and mon.ability not in UNREMOVABLE_ABILITIES
+
+    def _after_hit_items(self, user: BattleMon, foe: BattleMon, move: dict, total: int) -> List[str]:
+        out: List[str] = []
+        if move["id"] == "knockoff" and self._removable_item(foe) and not user.fainted:
+            out.append(f"{user.name} knocked off {foe.name}'s {self._item_name(foe.item)}!")
+            foe.item = None
+            foe.choice_lock = None
+        elif move["id"] in ("thief", "covet") and not user.item and self._removable_item(foe):
+            out.append(f"{user.name} stole {foe.name}'s {self._item_name(foe.item)}!")
+            user.item, foe.item = foe.item, None
+            foe.choice_lock = None
+        if user.held == "shellbell" and user.hp < user.max_hp:
+            healed = user.heal(max(1, total // 8))
+            if healed:
+                out.append(f"{user.name} restored HP using its Shell Bell. (+{healed} HP)")
+        if user.held == "lifeorb" and user.ability != "Magic Guard":
+            lost = user.damage(max(1, user.max_hp // 10))
+            out.append(f"{user.name} lost some of its HP to its Life Orb! (-{lost} HP)")
+        return out
+
+    def _all_item_triggers(self) -> List[str]:
+        out: List[str] = []
+        for side in self.sides:
+            out.extend(self._item_triggers(side.active))
+        return out
+
+    def _item_triggers(self, mon: BattleMon) -> List[str]:
+        """Berries and herbs that activate on their own."""
+        item = mon.held
+        if not item or mon.fainted:
+            return []
+        name = self._item_name(item)
+        if item == "sitrusberry" and mon.hp <= mon.max_hp // 2:
+            mon.consume_item()
+            healed = mon.heal(max(1, mon.max_hp // 4))
+            return [f"{mon.name} restored HP using its {name}! (+{healed} HP)"]
+        if item == "oranberry" and mon.hp <= mon.max_hp // 2:
+            mon.consume_item()
+            healed = mon.heal(10)
+            return [f"{mon.name} restored HP using its {name}! (+{healed} HP)"]
+        if item in PINCH_BERRIES and mon.hp <= mon.max_hp // 4:
+            mon.consume_item()
+            return [f"{mon.name} ate its {name}!"] + self._apply_boosts(mon, {PINCH_BERRIES[item]: 1})
+        if item == "lumberry" and (mon.status or mon.confusion):
+            mon.consume_item()
+            mon.status, mon.confusion = None, 0
+            return [f"{mon.name}'s {name} cured its status!"]
+        if item in STATUS_BERRIES and mon.status in STATUS_BERRIES[item]:
+            mon.consume_item()
+            mon.status = None
+            return [f"{mon.name}'s {name} cured its status!"]
+        if item == "persimberry" and mon.confusion:
+            mon.consume_item()
+            mon.confusion = 0
+            return [f"{mon.name}'s {name} snapped it out of confusion!"]
+        if item == "leppaberry":
+            empty = [m for m, pp in mon.pp.items() if pp <= 0]
+            if empty:
+                mon.consume_item()
+                mon.pp[empty[0]] = 10
+                move = dex.get_move(empty[0])
+                return [f"{mon.name} restored PP to {move['name'] if move else empty[0]} using its {name}!"]
+        if item == "whiteherb" and any(v < 0 for v in mon.boosts.values()):
+            mon.consume_item()
+            for stat, value in mon.boosts.items():
+                if value < 0:
+                    mon.boosts[stat] = 0
+            return [f"{mon.name} returned its stats to normal using its White Herb!"]
+        return []
 
     def _check_faints(self, out: List[str]) -> None:
         for idx, side in enumerate(self.sides):
@@ -1132,7 +1361,7 @@ class BattleEngine:
         for fainted_side, fainted in self.knockouts:
             winner_side = 1 - fainted_side
             side = self.sides[winner_side]
-            participants = [m for m in side.mons if id(fainted) in m.faced and not m.fainted]
+            participants = [m for m in side.mons if fainted in m.faced and not m.fainted]
             for mon in participants:
                 exp = classes.experience_yield(fainted.individual, mon.individual.level, trainer=self.battle_type == "trainer")
                 awards[winner_side].append((mon, exp, dict(fainted.individual.species.data.get("ev_yield", {}))))

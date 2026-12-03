@@ -7,9 +7,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import classes
 import dex
-from db import USERS
+from db import ITEMS, USERS
 import economy
 import embeds
+import quests
 
 STAT_DISPLAY = {
     "hp": "HP",
@@ -224,7 +225,8 @@ def auto_fill_party(uid: int) -> Tuple[bool, str]:
     return True, f"Filled your party with the first {count} Pokémon in your collection."
 
 
-def catch_pokemon(uid: int, mon: classes.Individual, ball: Optional[str] = None) -> None:
+def catch_pokemon(uid: int, mon: classes.Individual, ball: Optional[str] = None, count_quest: bool = True) -> List[str]:
+    """Add a Pokémon to a player's collection. Returns any quests this completed."""
     user = ensure_user_record(uid)
     if ball or not mon.caught_at:
         mon.mark_caught(ball or mon.ball or "pokeball")
@@ -232,10 +234,17 @@ def catch_pokemon(uid: int, mon: classes.Individual, ball: Optional[str] = None)
     if len(user.setdefault("party", [])) < 6:
         user["party"].append(mon.instance_id)
     num = mon.species.pokedex_number
+    new_entry = num not in user.get("dex_caught", [])
     user["dex_caught"] = sorted(set(user.get("dex_caught", [])) | {num})
     user["dex_seen"] = sorted(set(user.get("dex_seen", [])) | {num})
     USERS[uid] = user
     USERS.save_item(uid)
+    if not count_quest:
+        return []
+    done = quests.record(uid, "catch", types=mon.species.types)
+    if new_entry:
+        done += quests.record(uid, "dex_new")
+    return done
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +275,7 @@ def mark_caught_species(uid: Optional[int], species) -> None:
     user["dex_seen"] = sorted(set(user["dex_seen"]) | {num})
     USERS[uid] = user
     USERS.save_item(uid)
+    quests.record(uid, "dex_new")
 
 
 def dex_status(uid: int, num: int) -> str:
@@ -300,14 +310,30 @@ def save_collection_mon(uid: int, position: int, mon: classes.Individual) -> Non
     USERS.save_item(uid)
 
 
-def save_battle_party(uid: int, individuals) -> None:
-    """Write back Pokémon that changed during a battle (exp, EVs, evolution, moves)."""
+BATTLE_FIELDS = ("species", "form", "level", "experience", "evs", "moves", "ability", "friendship")
+
+
+def save_battle_party(uid: int, individuals, consumed: Optional[Dict[str, str]] = None) -> None:
+    """
+    Write back what changed during a battle (exp, level, EVs, evolution, new
+    moves, friendship) onto the stored Pokémon. Only those fields are copied,
+    so a nickname or held item changed mid-battle isn't overwritten.
+    `consumed` maps instance id -> item key used up in the battle.
+    """
     user = ensure_user_record(uid)
     by_id = {mon.instance_id: mon for mon in individuals}
+    consumed = consumed or {}
     for pos, entry in enumerate(user.get("pokemon", [])):
         mon = by_id.get(entry.get("uid"))
-        if mon:
-            user["pokemon"][pos] = mon.to_dict()
+        if not mon:
+            continue
+        fresh = mon.to_dict()
+        for key in BATTLE_FIELDS:
+            entry[key] = fresh[key]
+        used = consumed.get(entry.get("uid"))
+        if used and entry.get("item") == used:
+            entry["item"] = ""
+        user["pokemon"][pos] = entry
     USERS[uid] = user
     USERS.save_item(uid)
 
@@ -369,12 +395,66 @@ def release(uid: int, index: int, confirm: bool) -> Reply:
     if not confirm:
         return Reply(f"Are you sure you want to release **{mon.display()}**? Run the command again with `confirm: True`.",
                      ephemeral=True, ok=False)
+    if len(ensure_user_record(uid)["pokemon"]) <= 1:
+        return error("You can't release your last Pokémon!")
     user = ensure_user_record(uid)
     user["pokemon"].pop(pos)
     user["party"] = [pid for pid in user["party"] if pid != mon.instance_id]
     USERS[uid] = user
     USERS.save_item(uid)
-    return Reply(f"{mon.get_name()} was released. Bye-bye, {mon.get_name()}!")
+    extra = ""
+    if mon.held_item and mon.held_item in ITEMS:
+        economy.user_gain_item(uid, mon.held_item, 1)
+        extra = f" Its {ITEMS[mon.held_item]['name']} was returned to your bag."
+    return Reply(f"{mon.get_name()} was released. Bye-bye, {mon.get_name()}!{extra}")
+
+
+HOLDABLE_CATEGORIES = ("held", "berry", "evolution")
+
+
+def holdable_items(uid: int) -> List[str]:
+    """Item keys in the bag that a Pokémon can hold."""
+    if uid not in USERS:
+        return []
+    bag = ensure_user_record(uid).get("items", {})
+    return [k for k, qty in bag.items() if qty > 0 and k in ITEMS and ITEMS[k].get("category") in HOLDABLE_CATEGORIES]
+
+
+def give_item(uid: int, index: int, item: str) -> Reply:
+    pos, mon, err = _find(uid, index)
+    if err:
+        return err
+    key, suggestions = economy.resolve_item(item)
+    if not key:
+        hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+        return error(f"I don't know that item.{hint}")
+    data = ITEMS[key]
+    if data.get("category") not in HOLDABLE_CATEGORIES:
+        return error(f"{data['name']} can't be held. Poké Balls and medicine are used from the bag.")
+    if not economy.user_spend_item(uid, key, 1):
+        return error(f"You don't have a {data['name']}. Check `/bag` or `/shop`.")
+    returned = ""
+    if mon.held_item and mon.held_item in ITEMS:
+        economy.user_gain_item(uid, mon.held_item, 1)
+        returned = f" It was holding {ITEMS[mon.held_item]['name']}, which went back to your bag."
+    mon.held_item = key
+    save_collection_mon(uid, pos, mon)
+    return Reply(f"{mon.get_name()} is now holding **{data['name']}**.{returned}\n*{data.get('description', '')}*")
+
+
+def take_item(uid: int, index: int) -> Reply:
+    pos, mon, err = _find(uid, index)
+    if err:
+        return err
+    if not mon.held_item:
+        return error(f"{mon.get_name()} isn't holding anything.")
+    key = mon.held_item
+    mon.held_item = None
+    save_collection_mon(uid, pos, mon)
+    if key in ITEMS:
+        economy.user_gain_item(uid, key, 1)
+        return Reply(f"You took the **{ITEMS[key]['name']}** from {mon.get_name()} and put it in your bag.")
+    return Reply(f"You took the item from {mon.get_name()}.")
 
 
 LEARN_COST_OTHER = 50
@@ -466,7 +546,13 @@ def evolve(uid: int, index: int, item: Optional[str] = None, target: Optional[st
         names = ", ".join(t.name for t, _ in ready)
         return error(f"{mon.get_name()} can evolve into: {names}. Pick one with the `into` option.")
     target_sp, _ = ready[0]
-    if owned_item and target_sp.data.get("evoType") in ("useItem", "levelHold", "trade"):
+    needed = dex.to_id(target_sp.data.get("evoItem", "")) if target_sp.data.get("evoItem") else None
+    evo_type = target_sp.data.get("evoType")
+    if evo_type in ("levelHold", "trade") and needed and mon.held_item and dex.to_id(mon.held_item) == needed:
+        mon.held_item = None  # the held item is used up
+        if evo_type == "trade" and owned_item == "linkingcord" and not economy.user_spend_item(uid, owned_item, 1):
+            return error("You don't have that item anymore!")
+    elif owned_item and evo_type in ("useItem", "levelHold", "trade"):
         if not economy.user_spend_item(uid, owned_item, 1):
             return error("You don't have that item anymore!")
     old_name = mon.species.name
@@ -475,6 +561,7 @@ def evolve(uid: int, index: int, item: Optional[str] = None, target: Optional[st
     mon._learn_level_moves(0, 0, events, evolved=True)
     save_collection_mon(uid, pos, mon)
     mark_caught_species(uid, target_sp)
+    quests.record(uid, "evolve")
     extra = ("\n" + "\n".join(f"{mon.get_name()} {e}" for e in events["moves"])) if events["moves"] else ""
     return Reply(f"What? {old_name} is evolving!\nCongratulations! Your {old_name} evolved into **{target_sp.name}**!{extra}",
                  embed=embeds.pokemon_summary(mon))
@@ -557,6 +644,7 @@ def train_pokemon(uid: int, slot: int, stat_key: str, sessions: int = 1) -> Tupl
     user["pokemon"][mon_index] = mon_obj.to_dict()
     USERS[uid] = user
     USERS.save_item(uid)
+    quests.record(uid, "train", sessions_used)
 
     stat_name = STAT_DISPLAY[stat_key]
     stats = mon_obj.get_stats()

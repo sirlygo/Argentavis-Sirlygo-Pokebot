@@ -1,0 +1,6 @@
+{
+  "name": "Sitrus Berry",
+  "price": 60,
+  "category": "berry",
+  "description": "Restores 1/4 of max HP when the holder's HP drops to half or less."
+}

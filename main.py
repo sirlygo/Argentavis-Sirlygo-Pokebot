@@ -5,10 +5,14 @@ All interaction happens through slash commands (slash_commands.py) and
 buttons. Plain chat messages are only used to award BP and roll for wild
 Pokémon spawns, so the privileged Message Content intent isn't needed.
 
+Battles, wild Pokémon, challenges and trades are saved as they change, so
+their buttons keep working after a restart (persist.py).
+
 Environment variables:
   DISCORD_TOKEN   bot token (or put it in a file called `token`)
   DEV_GUILD       optional server id: commands appear there instantly (global sync can take up to an hour)
   BOT_OWNERS      optional extra owner user ids, comma separated
+  MEWBOT_DB       optional path of the database file (default: data/mewbot.db)
 """
 import asyncio
 import os
@@ -24,7 +28,9 @@ import discobot_modules.text_coloring as tc
 import db
 import encounters
 import guild_config
-import slash_commands
+import persist
+import quests
+import slash_commands  # also loads battle, gyms, ranked and trade, which register their restorers
 import users
 
 print("Modules Imported.")
@@ -37,9 +43,15 @@ class MewBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         slash_commands.register(self.tree)
         self.timer_task = None
+        self.sweep_task = None
 
     async def setup_hook(self) -> None:
+        db.connection()
+        restored = await persist.restore_all(self)
+        if restored:
+            print(f"Restored {restored} battle(s), wild Pokémon, challenge(s) and trade(s) from before the restart.")
         self.timer_task = asyncio.create_task(at.iterate_timers())
+        self.sweep_task = asyncio.create_task(self._sweep_after_ready())
         dev_guild = os.environ.get("DEV_GUILD")
         if dev_guild and dev_guild.isdigit():
             guild = discord.Object(id=int(dev_guild))
@@ -48,6 +60,13 @@ class MewBot(discord.Client):
             print(f"Synced {len(synced)} commands to dev server {dev_guild}.")
         synced = await self.tree.sync()
         print(f"Synced {len(synced)} global commands (new commands can take up to an hour to show everywhere).")
+
+    async def _sweep_after_ready(self) -> None:
+        # Anything that expired while the bot was offline (a wild Pokémon that should have fled...)
+        # is handled once we're connected, then every few seconds.
+        await self.wait_until_ready()
+        await persist.sweep()
+        await persist.sweep_loop()
 
 
 client = MewBot()
@@ -103,15 +122,21 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 
 @client.event
 async def on_message(message: discord.Message):
-    """Chatting earns BP and can make wild Pokémon appear."""
+    """Chatting earns BP, counts towards quests and can make wild Pokémon appear."""
     if message.author.bot or message.guild is None:
         return
+    db.use_guild(message.guild.id)
     users.register(message.author)
     config = guild_config.get(message.guild.id)
-    users.adjust_bp(message.author.id, int(config.get("bp_per_message", 1)))
+    bp = int(config.get("bp_per_message", 1))
+    if bp:
+        users.adjust_bp(message.author.id, bp)
+    quests.record(message.author.id, "chat")
 
-    if random.random() <= guild_config.spawn_probability(message.guild.id):
+    if random.random() <= guild_config.spawn_probability(message.guild.id) and \
+            encounters.cooldown_ready(message.guild.id):
         channel = encounters.pick_spawn_channel(message.guild, message.channel)
+        encounters.mark_spawned(message.guild.id)
         try:
             await encounters.new_encounter(channel)
         except discord.HTTPException as error:

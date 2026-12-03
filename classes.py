@@ -327,6 +327,7 @@ class Individual:
         friendship: Optional[int] = None,
         caught_at: Optional[float] = None,
         ball: Optional[str] = None,
+        held_item: Optional[str] = None,
     ):
         if species is None:
             raise ValueError("Individual requires a species")
@@ -345,6 +346,7 @@ class Individual:
         self.friendship = max(0, min(MAX_FRIENDSHIP, self.friendship))
         self.caught_at = caught_at
         self.ball = ball
+        self.held_item = held_item or None
         self.moves = self._normalise_moves(moveset)
 
     # Normalisation -------------------------------------------------------
@@ -545,10 +547,17 @@ class Individual:
             else:
                 events["moves"].append(f"can learn {name} (use `/learn`).")
 
-    def evolution_options(self, item: Optional[str] = None) -> List[Tuple[Species, str, bool]]:
-        """(target, method text, requirement met?) for every possible evolution."""
+    def evolution_options(self, item: Optional[str] = None, traded: bool = False,
+                          trade_partner: Optional[Species] = None) -> List[Tuple[Species, str, bool]]:
+        """(target, method text, requirement met?) for every possible evolution.
+
+        `item` is an item from the bag; the Pokémon's held item also counts for
+        "level up holding" and "trade holding" evolutions. `traded` is True
+        right after a trade (trade evolutions).
+        """
         options = []
         item_id = dex.to_id(item) if item else None
+        held_id = dex.to_id(self.held_item) if self.held_item else None
         for target in self.species.evolutions():
             d = target.data
             etype = d.get("evoType")
@@ -563,17 +572,32 @@ class Individual:
             elif etype == "levelFriendship":
                 ok = self.friendship >= FRIENDSHIP_EVOLUTION
             elif etype == "trade":
-                # No trading between players yet: a Linking Cord (or the required held item) stands in for it.
-                needed = dex.to_id(d["evoItem"]) if d.get("evoItem") else "linkingcord"
-                ok = item_id == needed
+                needed = dex.to_id(d["evoItem"]) if d.get("evoItem") else None
+                if traded:
+                    ok = needed is None or held_id == needed
+                    partner = _trade_partner_requirement(d)
+                    if partner and (trade_partner is None or dex.to_id(trade_partner.base_name) != partner):
+                        ok = False
+                else:
+                    # Without a trade, a Linking Cord (or the item it needs) stands in for one.
+                    ok = item_id == (needed or "linkingcord") or (needed is not None and held_id == needed
+                                                                   and item_id == "linkingcord")
             elif etype == "levelMove":
                 ok = dex.to_id(d.get("evoMove", "")) in self.moves
             elif etype == "levelHold":
-                ok = item_id is not None and item_id == dex.to_id(d.get("evoItem", ""))
+                needed = dex.to_id(d.get("evoItem", ""))
+                ok = needed in (item_id, held_id)
             elif etype in ("levelExtra", "other"):
                 ok = self.level >= int(d.get("evoLevel") or 30)
             options.append((target, target.evolution_method(), ok))
         return options
+
+    def trade_evolution(self, partner: Optional[Species] = None) -> Optional[Species]:
+        """The species this Pokémon evolves into when traded, if any."""
+        for target, _, ok in self.evolution_options(traded=True, trade_partner=partner):
+            if ok and target.data.get("evoType") == "trade":
+                return target
+        return None
 
     def automatic_evolution(self) -> Optional[Species]:
         """Plain level-up evolutions happen automatically, as in the games."""
@@ -625,6 +649,7 @@ class Individual:
             friendship=data.get("friendship"),
             caught_at=data.get("caught_at"),
             ball=data.get("ball"),
+            held_item=data.get("item") or None,
         )
 
     def to_dict(self) -> dict:
@@ -635,7 +660,7 @@ class Individual:
             "level": self.level,
             "shiny": self.shiny,
             "uid": self.instance_id,
-            "item": "",
+            "item": self.held_item or "",
             "ivs": {key: int(self.ivs[key]) for key in STAT_KEYS},
             "evs": {key: int(self.evs[key]) for key in STAT_KEYS},
             "experience": int(self.experience),
@@ -652,6 +677,79 @@ class Individual:
     def mark_caught(self, ball: str) -> None:
         self.ball = ball
         self.caught_at = time.time()
+
+
+def _trade_partner_requirement(data: dict) -> Optional[str]:
+    """Karrablast and Shelmet only evolve when traded for each other."""
+    cond = (data.get("evoCondition") or "").lower()
+    marker = "with a "
+    if marker in cond:
+        return dex.to_id(cond.split(marker, 1)[1])
+    return None
+
+
+def competitive_moveset(species: Species, level: int, rng: Optional[random.Random] = None) -> List[str]:
+    """
+    A sensible moveset for trainer-owned Pokémon (gym leaders etc.): strong
+    same-type attacks, a coverage move and a useful status move, chosen from
+    moves it could know by this level (level-up) or from TMs.
+    """
+    rng = rng or random
+    ls = species.learnset()
+    pool = {mv for lvl, mv in ls.get("levelup", []) if lvl <= level}
+    if level >= 25:
+        pool |= set(ls.get("other", []))
+    stab_types = set(species.types)
+    stats = species.base_stats
+    physical = stats["atk"] >= stats["spa"]
+    attacks, status = [], []
+    for mv in pool:
+        move = dex.get_move(mv)
+        if not move or move.get("isZ") or move.get("isMax"):
+            continue
+        if move["category"] == "Status":
+            status.append(move)
+            continue
+        power = move.get("basePower") or 0
+        if power < 40 or move.get("flags", {}) and "charge" in move.get("flags", []):
+            continue
+        if move.get("self", {}).get("volatileStatus") == "mustrecharge" or mv in ("selfdestruct", "explosion",
+                                                                                   "memento", "finalgambit"):
+            continue
+        # Cap raw power by level so early gyms don't open with Hyper Beam-tier moves.
+        cap = 60 + level * 1.6
+        acc = 100 if move.get("accuracy") is True else move.get("accuracy", 100)
+        fits = (move["category"] == "Physical") == physical
+        score = min(power, cap) * (acc / 100) * (1.5 if move["type"] in stab_types else 1.0) * (1.0 if fits else 0.75)
+        attacks.append((score, move))
+    attacks.sort(key=lambda e: e[0], reverse=True)
+    chosen: List[str] = []
+    covered = set()
+    for _, move in attacks:  # best attack of each type first
+        if move["type"] in covered:
+            continue
+        chosen.append(move["id"])
+        covered.add(move["type"])
+        if len(chosen) == 3:
+            break
+    useful_status = [m for m in status if m["id"] in GOOD_STATUS_MOVES]
+    if useful_status:
+        chosen.append(rng.choice(useful_status)["id"])
+    for _, move in attacks:
+        if len(chosen) >= 4:
+            break
+        if move["id"] not in chosen:
+            chosen.append(move["id"])
+    return chosen[:4] or Individual(species, level=level).default_moves()
+
+
+GOOD_STATUS_MOVES = {
+    "swordsdance", "nastyplot", "dragondance", "calmmind", "bulkup", "quiverdance", "shellsmash", "irondefense",
+    "thunderwave", "willowisp", "toxic", "spore", "sleeppowder", "hypnosis", "stunspore", "recover", "roost",
+    "slackoff", "softboiled", "synthesis", "moonlight", "morningsun", "leechseed", "protect", "agility",
+    "coil", "honeclaws", "workup", "growth", "amnesia", "acidarmor", "cottonguard", "rest", "yawn",
+    "confuseray", "glare", "milkdrink", "shoreup", "trick", "sunnyday", "raindance", "sandstorm", "snowscape",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -690,7 +788,24 @@ def _wild_level(species: Species) -> int:
     return random.randint(low, min(high, 70))
 
 
+WILD_HELD_ITEMS = (("oranberry", 30), ("sitrusberry", 12), ("cheriberry", 8), ("chestoberry", 8),
+                   ("pechaberry", 8), ("rawstberry", 8), ("aspearberry", 8), ("persimberry", 6),
+                   ("lumberry", 4), ("leppaberry", 4), ("liechiberry", 1), ("salacberry", 1),
+                   ("petayaberry", 1), ("ganlonberry", 1), ("apicotberry", 1))
+WILD_ITEM_CHANCE = 0.08
+
+
+def random_wild_item(rng: Optional[random.Random] = None) -> Optional[str]:
+    """Wild Pokémon sometimes hold a berry, which you keep if you catch them."""
+    rng = rng or random
+    if rng.random() >= WILD_ITEM_CHANCE:
+        return None
+    keys, weights = zip(*WILD_HELD_ITEMS)
+    return rng.choices(keys, weights=weights)[0]
+
+
 def random_encounter() -> Individual:
+    """Legacy helper: a random wild Pokémon with no biome or time of day (see spawns.py)."""
     table, total = _encounter_table()
     if not table:
         raise RuntimeError("Encounter table is empty; ensure data/species.json is present.")

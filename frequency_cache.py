@@ -38,7 +38,6 @@ class Frequency_Cache:
         else:
             # If the item is not in the cache, load it from the JSON file
             with open(f"{self.path_prefix}{key}.json", "r+", encoding="utf-8") as f:
-                print(f"{self.path_prefix}{key}.json")
                 data = json.load(f)
             # Call __setitem__ to add new value and decache old ones
             self[key] = data

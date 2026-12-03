@@ -23,11 +23,36 @@ A server admin (Manage Server permission) runs **`/setup`** to open the dashboar
 
 * **✨ Quick Setup** creates a *Pokémon* category with `#wild-pokemon` (spawns), `#battle-arena` (trainer battles)
   and `#pokemon-center` (with a getting-started guide), and wires them up.
-* Dropdowns pick existing **spawn channels** (up to 5), the **battle channel** and the **spawn rate** (off → very frequent).
+* Dropdowns pick existing **spawn channels** (up to 5) and the **battle channel**.
 * **🧪 Test Spawn** makes a wild Pokémon appear right away.
 * **🗑️ Remove Mew Channels** deletes only the channels Quick Setup created (with a confirmation).
 
-Settings are per server (`data/guilds/<id>.json`). Without setup, Pokémon spawn in whatever channel people chat in.
+The dashboard has four pages:
+
+| Page | Settings |
+|---|---|
+| Channels | spawn channels, battle channel, Quick Setup, Test Spawn, Remove |
+| Spawns | spawn rate, cooldown between spawns, a role to ping for pseudo-legendary/legendary/mythical spawns, server time zone for day/night |
+| Biomes | give each spawn channel a biome (grassland, forest, water, mountain, cave, city, volcano, tundra, mystic) |
+| Rewards | BP earned per message (0–10), and whether this server shares profiles with other servers or keeps its own |
+
+Without setup, Pokémon spawn in whatever channel people chat in.
+
+### Data and restarts
+
+Everything is stored in one SQLite file, `data/mewbot.db` (change it with the `MEWBOT_DB` environment variable).
+Old `data/users/*.json` and `data/guilds/*.json` files are imported automatically the first time the bot starts.
+Battles, wild Pokémon, challenges and trades are saved too, so their buttons keep working after a restart.
+
+### Tests
+
+```
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+The tests drive the slash commands, buttons and modals with stand-in Discord objects (no token or server needed)
+and run on GitHub Actions for every push.
 
 ## Features
 
@@ -52,8 +77,24 @@ Settings are per server (`data/guilds/<id>.json`). Without setup, Pokémon spawn
 * **Progression**: Pokémon gain experience and EVs from battles, learn moves as they level up, and evolve:
   automatically for level evolutions, or with `/evolve` for stones, trade items, friendship and special methods.
   `/learn` teaches level-up moves for free and TM/tutor/egg moves for BP.
+* **Held items and berries**: `/hold` and `/takeitem`. Leftovers, Life Orb, Choice Band/Specs/Scarf, Focus Sash,
+  Assault Vest, Eviolite, Rocky Helmet, Air Balloon, type-boosting items, Sitrus/Lum/pinch berries and more work in battle.
+  Wild Pokémon sometimes hold one. Berries used up in wild and gym battles are gone; PvP battles give them back.
+* **Rarer spawns**: wild Pokémon are rolled by rarity (common → mythical, legendaries about 1 in 200),
+  weighted by the channel's biome and by day/night in the server's time zone (more Dark and Ghost types at night).
+* **Trading**: `/trade @user` opens a trade window. Both sides offer a Pokémon and/or BP and both have to confirm.
+  Trade evolutions (Kadabra, Haunter, Onix with a Metal Coat, Karrablast ↔ Shelmet…) happen on arrival.
+* **Daily rewards and quests**: `/daily` gives BP, balls and a berry, more for longer streaks. `/quests` shows three
+  daily and two weekly quests (catch, battle, evolve, chat, train, trade…) with a button to claim rewards.
+* **Gyms and the Elite Four**: `/gym challenge` battles eight AI gym leaders in order for badges, then the four
+  Elite Four members and the Champion back to back (a loss sends you back to the start). Champions go in the Hall of Fame.
+  `/gym list` shows your progress.
+* **Ranked battles**: `/battle opponent: ranked: True` plays a Lv 50 battle with no bag items and updates both
+  players' Elo rating (Poké / Great / Ultra / Master tiers). At most 3 rated games per pair a day.
+  `/leaderboard` has ranked and badge boards.
+* **Separate profiles per server** (optional, in `/setup` → Rewards). By default profiles are shared across servers.
 * **Admin tools**: `/admin spawn` for server managers; `/admin givebp|giveitem|givepokemon|save|shutdown|sync` for bot
-  owners only (profiles are shared across servers). Add owners with the `BOT_OWNERS` environment variable.
+  owners only, or for server admins when the server keeps its own profiles. Add owners with the `BOT_OWNERS` environment variable.
 
 ## Game data
 
@@ -69,6 +110,19 @@ python3 tools/build_data.py /tmp/showdown.json
 
 
 ## Changelog
+
+#### 3.0.0
+
+* Buttons keep working after a restart: battles, wild Pokémon, challenges and trades are saved and restored
+* Storage moved from JSON files to SQLite (old files are imported automatically)
+* Automated tests and a GitHub Actions workflow
+* `/trade` with offers and two-sided confirmation, including trade evolutions
+* Held items and berries in battle; `/hold`, `/takeitem`; 51 new items in the shop
+* `/daily` with streaks; daily and weekly `/quests`
+* Rarity-weighted spawns with channel biomes and day/night
+* Eight gym leaders, the Elite Four and a Champion with badges and a Hall of Fame
+* Ranked PvP with Elo ratings, tiers and a ranked leaderboard
+* `/setup` pages for spawn cooldown, a ping role for rare spawns, time zone, biomes, BP per message and per-server profiles
 
 #### 2.0.0
 

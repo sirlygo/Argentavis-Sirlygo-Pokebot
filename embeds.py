@@ -1,5 +1,4 @@
 import datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Iterable, List, Optional, Sequence
 
 import discord
@@ -8,6 +7,7 @@ import classes
 import dex
 from db import ITEMS, USERS
 import economy
+import quests
 
 if TYPE_CHECKING:
     from battle import BattleParticipant, BattleResult
@@ -69,19 +69,25 @@ def help():
         name="🎒 Your Pokémon",
         value=(
             "`/profile` · `/summary` · `/box` · `/party view|add|remove|swap|auto`\n"
-            "`/moves` · `/learn` · `/evolve` · `/nickname` · `/release` · `/train`"
+            "`/moves` · `/learn` · `/evolve` · `/nickname` · `/release` · `/train`\n"
+            "`/hold` give a held item or berry · `/takeitem`"
         ),
         inline=False,
     )
     em.add_field(
         name="⚔️ Battling",
         value=(
-            "`/battle opponent:@trainer` (optional `level:` for a fair fight). They press **Accept**.\n"
+            "`/battle opponent:@trainer` (optional `level:`, or `ranked: True` for a rated Lv50 battle).\n"
             "Use the **Fight / Pokémon / Bag** buttons: your menu is private. `/forfeit` to give up.\n"
-            "Wild Pokémon: press **Battle** to weaken it, then throw balls from the **Bag**."
+            "Wild Pokémon: press **Battle** to weaken it, then throw balls from the **Bag**.\n"
+            "`/gym list` · `/gym challenge`: earn 8 badges, then take on the Elite Four."
         ),
         inline=False,
     )
+    em.add_field(name="🔁 Trading", value="`/trade partner:@trainer`, set offers, both press **Confirm**. "
+                                         "Some Pokémon evolve when traded!", inline=False)
+    em.add_field(name="🎯 Daily", value="`/daily` reward (keep your streak!) · `/quests` daily & weekly quests",
+                 inline=False)
     em.add_field(name="🛒 Shop", value="`/shop` · `/buy` · `/bag`", inline=False)
     em.add_field(name="🏆 More", value="`/leaderboard` · `/roll` · `/egg` · `/dev`", inline=False)
     em.add_field(name="🛠️ Admins", value="`/setup` server dashboard · `/admin spawn`", inline=False)
@@ -160,6 +166,21 @@ def profile(user):
     seen = len(udic.get("dex_seen", []))
     caught = len(udic.get("dex_caught", []))
     desc = f":coin: {bp} BP\n:trophy: {wins} wins\n:lifter: {wlr:.2f} win rate\n📖 Pokédex: {caught} caught · {seen} seen / {dex.MAX_DEX}"
+    league = udic.get("league", {})
+    badge_keys = set(league.get("badges", []))
+    if badge_keys or league.get("champion"):
+        import gyms  # local import: gyms imports battle, which imports this module
+        desc += f"\n🏅 Badges: {gyms.badge_line(user.id)} ({len(badge_keys)}/8)"
+        if league.get("champion"):
+            desc += f"\n👑 Champion ×{league['champion']}"
+    ranked = udic.get("ranked")
+    if ranked and (ranked.get("wins", 0) + ranked.get("losses", 0) + ranked.get("draws", 0)):
+        import ranked as ranked_mod
+        desc += (f"\n📈 Ranked: {ranked_mod.tier_text(ranked['rating'])} "
+                 f"({ranked['wins']}W {ranked['losses']}L · peak {ranked['peak']})")
+    streak = udic.get("daily", {}).get("streak", 0)
+    if streak:
+        desc += f"\n🔥 Daily streak: {streak}"
     title = getattr(user, "display_name", None) or getattr(user, "name", "Trainer")
     em = discord.Embed(title=title, description=desc, color=0xA0A1B0)
     if getattr(user, "display_avatar", None):
@@ -193,6 +214,15 @@ def profile(user):
 
     balls = " · ".join(f"{BALL_EMOJI.get(k, '')} {economy.user_item_count(user.id, k)}" for k in ("pokeball", "greatball", "ultraball"))
     em.add_field(name="Poké Balls", value=balls + "\nSee everything with `/bag`.", inline=False)
+    hall = league.get("hall_of_fame", [])
+    if hall:
+        entry = hall[-1]
+        when = datetime.datetime.fromtimestamp(entry["date"]).strftime("%Y-%m-%d")
+        em.add_field(name=f"🏛️ Hall of Fame ({when})", value=_trim(" · ".join(entry["team"])), inline=False)
+    if user.id in USERS:
+        ready = quests.claimable(user.id)
+        if ready:
+            em.set_footer(text=f"🎁 {ready} quest reward(s) ready: use /quests")
     return em
 
 
@@ -208,8 +238,9 @@ def bag(user):
     for key, qty in items.items():
         cat = ITEMS[key].get("category", "evolution")
         by_cat.setdefault(cat, []).append(f"{BALL_EMOJI.get(key, '•')} {ITEMS[key]['name']} ×{qty}")
-    names = {"ball": "Poké Balls", "medicine": "Medicine", "evolution": "Evolution Items"}
-    for cat, lines in by_cat.items():
+    names = economy.CATEGORY_NAMES
+    for cat, lines in sorted(by_cat.items(), key=lambda e: economy.CATEGORY_ORDER.index(e[0])
+                             if e[0] in economy.CATEGORY_ORDER else 9):
         em.add_field(name=names.get(cat, cat.title()), value="\n".join(sorted(lines)), inline=False)
     return em
 
@@ -225,7 +256,8 @@ def party(user, party_members: Sequence[classes.Individual], roster_members: Seq
     if party_members:
         lines = []
         for idx, mon in enumerate(party_members, start=1):
-            lines.append(f"{idx}. {mon.display()} — {dex.type_badge(mon.types)}")
+            item = f" @ {ITEMS[mon.held_item]['name']}" if mon.held_item and mon.held_item in ITEMS else ""
+            lines.append(f"{idx}. {mon.display()}{item} — {dex.type_badge(mon.types)}")
         em.add_field(name="Active Party", value="\n".join(lines), inline=False)
     else:
         em.add_field(name="Active Party", value="No Pokémon selected. Try `/party add`.", inline=False)
@@ -459,6 +491,9 @@ def pokemon_summary(pokemon_instance: classes.Individual):
         f"**Ability:** {mon.ability}{hidden}" + (f" — {ability.get('shortDesc')}" if ability.get("shortDesc") else ""),
         f"**Friendship:** {mon.friendship}/255",
     ]
+    if mon.held_item:
+        item = ITEMS[mon.held_item] if mon.held_item in ITEMS else {"name": mon.held_item}
+        lines.append(f"**Held item:** {item['name']}" + (f" — {item['description']}" if item.get("description") else ""))
     if mon.level < 100:
         lines.append(f"**Exp:** {mon.experience:,} ({mon.exp_to_next_level():,} to Lv {mon.level + 1})")
     else:
@@ -571,14 +606,15 @@ def shop(category: Optional[str] = None):
     categories = [category] if category else ["ball", "medicine"]
     desc = "Buy with `/buy item: quantity:`."
     if not category:
-        desc += "\nEvolution stones & items: `/shop category: Evolution items`"
+        desc += ("\nMore: `/shop category:` Held items · Berries · Evolution items.\n"
+                 "Give a held item or berry to a Pokémon with `/hold`.")
     em = discord.Embed(title="POKÉMART", description=desc, color=0xA0A1B0)
     em.set_thumbnail(url="https://i.pinimg.com/originals/05/51/f5/0551f506725ac1deeaa85d46f8b9a5fd.jpg")
     for cat in categories:
         lines = []
         for key in items_in_category(cat):
             item = ITEMS[key]
-            emoji = BALL_EMOJI.get(key, "🧴" if cat == "medicine" else "💎" if cat == "evolution" else "•")
+            emoji = BALL_EMOJI.get(key, {"medicine": "🧴", "evolution": "💎", "held": "🎽", "berry": "🫐"}.get(cat, "•"))
             if cat == "evolution":
                 lines.append(f"{emoji} **{item['name']}** — {item['price']} BP")
             else:
@@ -601,13 +637,14 @@ def shop(category: Optional[str] = None):
 # Pokemon Event Embeds
 ############################
 
-def wild_encounter(pkmn):
+def wild_encounter(pkmn, spawn=None):
     status = "" if pkmn.species.status == "Normal" else pkmn.species.status.upper() + " "
     if pkmn.shiny:
         status = "✨ SHINY "
     title = f"WILD {status}ENCOUNTER"
+    badge = f"\n{spawn.badge()}" if spawn is not None else ""
     desc = (
-        f"**A wild {pkmn.species.name} {pkmn.gender_symbol()} appeared!**\nLevel {pkmn.level} · {dex.type_badge(pkmn.types)}\n\n"
+        f"**A wild {pkmn.species.name} {pkmn.gender_symbol()} appeared!**\nLevel {pkmn.level} · {dex.type_badge(pkmn.types)}{badge}\n\n"
         "Press **Battle** to weaken it first (then throw balls from your Bag),\n"
         "or throw a ball right away!"
     )
@@ -660,15 +697,18 @@ def battle(result: "BattleResult"):
         outcome = "It's a draw!"
     else:
         outcome = f"🏆 {result.participants[result.winner].name} wins the battle!"
-    battle_type = "Trainer Battle" if result.battle_type == "trainer" else "Wild Battle"
+    battle_type = getattr(result, "title", None) or ("Trainer Battle" if result.battle_type == "trainer" else "Wild Battle")
     color = 0x3B82F6 if result.battle_type == "trainer" else 0x3BA55C
     desc = f"{challenger.name} vs {opponent.name}\n**{outcome}**\n{battle_type} · {result.rounds} turns"
     em = discord.Embed(title="Battle Results", description=desc, color=color)
+    notes = getattr(result, "notes", None)
+    if notes:
+        em.add_field(name="Results", value=_trim("\n".join(notes)), inline=False)
 
     log_lines = [l for l in (result.log or []) if not l.startswith("**Turn")] or ["No events were recorded."]
     chunks = _chunk_log(log_lines)
     # Discord embeds max out at 6000 chars; keep the end of long battles.
-    shown = chunks[-3:]
+    shown = chunks[-2:] if notes else chunks[-3:]
     for idx, chunk in enumerate(shown, start=len(chunks) - len(shown) + 1):
         em.add_field(name=f"Log {idx}/{len(chunks)}", value="\n".join(chunk), inline=False)
 
@@ -699,31 +739,13 @@ def battle(result: "BattleResult"):
 
 
 def _all_users():
-    users = []
-    seen = set()
-    for uid, data in USERS.cache.items():
-        users.append((uid, data))
-        seen.add(uid)
-
-    directory = Path(USERS.path_prefix)
-    if directory.exists():
-        for file in directory.glob("*.json"):
-            key = file.stem
-            try:
-                key = int(key)
-            except ValueError:
-                pass
-            if key in seen:
-                continue
-            try:
-                users.append((key, USERS[key]))
-            except FileNotFoundError:
-                continue
-    return users
+    """Every profile in the current scope (this server's, if it keeps separate profiles)."""
+    return USERS.all_items()
 
 
-def leaderboard(title, desc, sortingfunc, value_func, emoji, length=10, color=0x606170):
-    sorted_udex = sorted(_all_users(), key=sortingfunc, reverse=True)
+def leaderboard(title, desc, sortingfunc, value_func, emoji, length=10, color=0x606170, keep=None):
+    entries = [e for e in _all_users() if keep is None or keep(e)]
+    sorted_udex = sorted(entries, key=sortingfunc, reverse=True)
     em = discord.Embed(title=title, description=desc, color=color)
     for rank, (uid, user) in enumerate(sorted_udex, start=1):
         display_name = user.get("name", f"User {uid}")
@@ -759,3 +781,30 @@ def leaderboard_wins():
 def leaderboard_wlr():
     return leaderboard("EXPERT BATTLERS", "Best win rate", lambda x: user_winlossratio(x[1]),
                        lambda _uid, user: f"{user_winlossratio(user):.2f}", ":lifter:")
+
+
+def _ranked_games(user) -> int:
+    r = user.get("ranked") or {}
+    return r.get("wins", 0) + r.get("losses", 0) + r.get("draws", 0)
+
+
+def leaderboard_ranked():
+    import ranked
+    return leaderboard(
+        "RANKED LADDER", "Highest rating in ranked battles (`/battle ranked: True`)",
+        lambda x: x[1]["ranked"]["rating"],
+        lambda _uid, user: f"{ranked.tier_text(user['ranked']['rating'])} · {user['ranked']['wins']}W "
+                           f"{user['ranked']['losses']}L",
+        "📈", keep=lambda x: _ranked_games(x[1]) > 0, color=0xF1C40F)
+
+
+def leaderboard_badges():
+    def score(entry):
+        league = entry[1].get("league", {})
+        return (league.get("champion", 0), len(league.get("badges", [])))
+    return leaderboard(
+        "LEAGUE CHALLENGERS", "Most badges and Champion titles",
+        score,
+        lambda _uid, user: f"{len(user.get('league', {}).get('badges', []))} badges"
+                           + (f" · 👑 ×{user['league']['champion']}" if user.get("league", {}).get("champion") else ""),
+        "🏅", keep=lambda x: bool(x[1].get("league", {}).get("badges")))

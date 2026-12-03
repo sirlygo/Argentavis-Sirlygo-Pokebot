@@ -1,5 +1,15 @@
+"""
+Wild Pokémon encounters.
+
+A wild Pokémon is a message with Battle / Poké Ball / Great Ball / Ultra
+Ball buttons. It is saved to the database (persist.py), so the buttons keep
+working after a restart, and it runs away after FLEE_AFTER seconds.
+"""
+from __future__ import annotations
+
 import random
-from typing import Optional
+import time
+from typing import Dict, Optional
 
 import discord
 
@@ -8,21 +18,20 @@ from db import ITEMS
 import battle
 import battle_engine
 import classes
+import db
 import economy
 import embeds
 import guild_config
+import persist
+import spawns
 import users
-
-"""
-This module handles the behavior of the wild encounter system.
-"""
+from views import ScopedView, ephemeral
 
 FLEE_AFTER = 10 * 60  # seconds before an untouched wild Pokémon runs away
+KIND = "encounter"
 
-
-async def roll_possible_encounter(channel, probability):
-    if random.random() <= probability:
-        await new_encounter(channel)
+LIVE: Dict[int, "EncounterView"] = {}       # message id -> view
+_last_spawn: Dict[int, float] = {}          # guild id -> time of the last natural spawn
 
 
 def pick_spawn_channel(guild: discord.Guild, fallback):
@@ -35,35 +44,73 @@ def pick_spawn_channel(guild: discord.Guild, fallback):
     return random.choice(channels) if channels else fallback
 
 
-class EncounterView(discord.ui.View):
-    def __init__(self, mon: classes.Individual):
-        super().__init__(timeout=FLEE_AFTER)
-        self.mon = mon
-        self.done = False
-        self.message: Optional[discord.Message] = None
+def cooldown_ready(guild_id: Optional[int], now: Optional[float] = None) -> bool:
+    if guild_id is None:
+        return True
+    cooldown = int(guild_config.get(guild_id).get("spawn_cooldown", 0) or 0)
+    now = time.time() if now is None else now
+    return now - _last_spawn.get(guild_id, 0) >= cooldown
 
+
+def mark_spawned(guild_id: Optional[int], now: Optional[float] = None) -> None:
+    if guild_id is not None:
+        _last_spawn[guild_id] = time.time() if now is None else now
+
+
+class EncounterView(ScopedView):
+    def __init__(self, spawn: spawns.Spawn, expires_at: Optional[float] = None, scope: str = ""):
+        super().__init__(timeout=None)
+        self.spawn = spawn
+        self.mon = spawn.mon
+        self.done = False
+        self.message = None
+        self.expires_at = expires_at or time.time() + FLEE_AFTER
+        self.scope = scope
+
+    # -------------------------------------------------------------- saving
+    def state(self) -> dict:
+        return {"mon": self.mon.to_dict(), "tier": self.spawn.tier, "biome": self.spawn.biome,
+                "period": self.spawn.period, "expires_at": self.expires_at, "scope": self.scope}
+
+    def save(self) -> None:
+        if self.message is not None:
+            persist.save(KIND, self.message.id, getattr(self.message.channel, "id", None), self.state())
+
+    def finish(self) -> None:
+        self.done = True
+        self.stop()
+        persist.untrack(self)
+        if self.message is not None:
+            LIVE.pop(self.message.id, None)
+            persist.delete(KIND, self.message.id)
+
+    def attach(self, message) -> None:
+        self.message = message
+        LIVE[message.id] = self
+        persist.track(self)
+        self.save()
+
+    # ------------------------------------------------------------- buttons
     async def _ready(self, interaction: discord.Interaction) -> bool:
         if self.done:
-            await interaction.response.send_message("This Pokémon is gone!", ephemeral=True)
+            await ephemeral(interaction, "This Pokémon is gone!")
             return False
-        users.register(interaction.user)
         users.mark_seen(interaction.user.id, [self.mon.species])
         return True
 
-    @discord.ui.button(label="Battle", emoji="⚔️", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="Battle", emoji="⚔️", style=discord.ButtonStyle.danger, custom_id="mew:wild:battle")
     async def fight(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._ready(interaction):
             return
         uid = interaction.user.id
         if battle.user_in_battle(uid):
-            await interaction.response.send_message("Finish your current battle first (or `/forfeit`).", ephemeral=True)
+            await ephemeral(interaction, "Finish your current battle first (or `/forfeit`).")
             return
         party = users.get_party_members(uid)
         if not party:
-            await interaction.response.send_message("Set up a party first with `/party add`!", ephemeral=True)
+            await ephemeral(interaction, "Set up a party first with `/party add`!")
             return
-        self.done = True
-        self.stop()
+        self.finish()
         await interaction.response.edit_message(
             content=f"{interaction.user.mention} challenged the wild {self.mon.species.name}!", view=None)
         await battle.start_wild_battle(interaction.channel, uid, interaction.user.display_name, party, self.mon)
@@ -74,58 +121,88 @@ class EncounterView(discord.ui.View):
         uid = interaction.user.id
         ballname = ITEMS[ball]["name"]
         if not economy.user_spend_item(uid, ball):
-            await interaction.response.send_message(
-                f"You don't have any {ballname}s! Buy some with `/buy`.", ephemeral=True)
+            await ephemeral(interaction, f"You don't have any {ballname}s! Buy some with `/buy`.")
             return
         max_hp = self.mon.max_hp()
         shakes, caught = battle_engine.catch_attempt(
             self.mon.species.catch_rate, max_hp, max_hp, None, float(ITEMS[ball]["catch_rate"]))
         if caught:
-            self.done = True
-            self.stop()
-            users.catch_pokemon(uid, self.mon, ball)
+            self.finish()
+            done = users.catch_pokemon(uid, self.mon, ball)
             shiny = " ✨" if self.mon.shiny else ""
-            em = embeds.wild_encounter(self.mon)
+            em = embeds.wild_encounter(self.mon, self.spawn)
             em.title = "CAUGHT!"
-            em.description = (f"**{interaction.user.display_name}** caught **{self.mon.species.name}**{shiny} "
-                              f"(Lv{self.mon.level}, {self.mon.nature}) with {'an' if ballname[0] in 'AEIOU' else 'a'} {ballname}!\n"
-                              "It was registered in their Pokédex.")
+            article = "an" if ballname[0] in "AEIOU" else "a"
+            lines = [f"**{interaction.user.display_name}** caught **{self.mon.species.name}**{shiny} "
+                     f"(Lv{self.mon.level}, {self.mon.nature}) with {article} {ballname}!",
+                     "It was registered in their Pokédex."]
+            if self.mon.held_item and self.mon.held_item in ITEMS:
+                lines.append(f"It was holding a **{ITEMS[self.mon.held_item]['name']}**!")
+            lines += [f"🎯 Quest complete: {q} (`/quests`)" for q in done]
+            em.description = "\n".join(lines)
             await interaction.response.edit_message(embed=em, view=None)
             return
-        lines = ["Oh no! It broke free!", "Aww! It appeared to be caught!", "Aargh! Almost had it!", "Gah! It was so close, too!"]
+        lines = ["Oh no! It broke free!", "Aww! It appeared to be caught!", "Aargh! Almost had it!",
+                 "Gah! It was so close, too!"]
         await interaction.response.send_message(
             f"{interaction.user.mention} threw a {ballname}! {'...' * shakes} {lines[min(3, shakes)]}\n"
             "*Tip: battle it to lower its HP or give it a status condition first.*"
         )
 
-    @discord.ui.button(label="Poké Ball", emoji="🔴", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="Poké Ball", emoji="🔴", style=discord.ButtonStyle.secondary, custom_id="mew:wild:pokeball")
     async def pokeball(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._throw(interaction, "pokeball")
 
-    @discord.ui.button(label="Great Ball", emoji="🔵", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="Great Ball", emoji="🔵", style=discord.ButtonStyle.secondary, custom_id="mew:wild:greatball")
     async def greatball(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._throw(interaction, "greatball")
 
-    @discord.ui.button(label="Ultra Ball", emoji="🟡", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="Ultra Ball", emoji="🟡", style=discord.ButtonStyle.secondary, custom_id="mew:wild:ultraball")
     async def ultraball(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._throw(interaction, "ultraball")
 
-    async def on_timeout(self) -> None:
-        if self.done or not self.message:
+    # -------------------------------------------------------------- expiry
+    async def expire(self) -> None:
+        if self.done:
             return
-        self.done = True
-        em = embeds.wild_encounter(self.mon)
+        self.finish()
+        em = embeds.wild_encounter(self.mon, self.spawn)
         em.title = "IT GOT AWAY"
         em.description = f"The wild {self.mon.species.name} fled…"
-        try:
-            await self.message.edit(embed=em, view=None)
-        except discord.HTTPException:
-            pass
+        if self.message is not None:
+            try:
+                await self.message.edit(embed=em, view=None)
+            except discord.HTTPException:
+                pass
 
 
-async def new_encounter(channel, mon: classes.Individual = None) -> discord.Message:
-    mon = mon or classes.random_encounter()
-    view = EncounterView(mon)
-    message = await channel.send(embed=embeds.wild_encounter(mon), view=view)
-    view.message = message
+async def new_encounter(channel, mon: classes.Individual = None, spawn: spawns.Spawn = None,
+                        ping: bool = True):
+    """Post a wild Pokémon in `channel` and return the message."""
+    guild = getattr(channel, "guild", None)
+    guild_id = getattr(guild, "id", None)
+    if spawn is None:
+        spawn = spawns.spawn_for(mon, guild_id, channel.id) if mon else spawns.roll_for_channel(guild_id, channel.id)
+    view = EncounterView(spawn, scope=db.current_scope())
+    content = None
+    allowed = discord.AllowedMentions.none()
+    role_id = guild_config.get(guild_id).get("ping_role") if guild_id else None
+    if ping and role_id and spawn.pings:
+        what = "A shiny" if spawn.mon.shiny else f"A {spawns.TIER_LABELS[spawn.tier].lower()}"
+        content = f"<@&{role_id}> {what} Pokémon appeared!"
+        allowed = discord.AllowedMentions(roles=[discord.Object(id=role_id)])
+    message = await channel.send(content, embed=embeds.wild_encounter(spawn.mon, spawn), view=view,
+                                 allowed_mentions=allowed)
+    view.attach(message)
     return message
+
+
+@persist.restorer(KIND)
+async def _restore(client, message_id: int, channel_id: Optional[int], state: dict) -> None:
+    mon = classes.Individual.from_dict(state["mon"])
+    spawn = spawns.Spawn(mon, state.get("tier", "common"), state.get("biome", "mixed"), state.get("period", ""))
+    view = EncounterView(spawn, expires_at=state.get("expires_at"), scope=state.get("scope", ""))
+    view.message = client.get_partial_messageable(channel_id).get_partial_message(message_id)
+    client.add_view(view, message_id=message_id)
+    LIVE[message_id] = view
+    persist.track(view)  # already past its time? the sweeper makes it flee right away
