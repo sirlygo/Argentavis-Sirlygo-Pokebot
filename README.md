@@ -13,7 +13,7 @@ DEV_GUILD=123456789 python3 main.py  # DEV_GUILD is optional: commands appear in
 ```
 
 Invite the bot with the **`bot`** and **`applications.commands`** scopes and these permissions: View Channels, Send Messages,
-Embed Links, Read Message History, and **Manage Channels** (only needed for `/setup` → Quick Setup).
+Embed Links, Attach Files, Read Message History, and **Manage Channels** (only needed for `/setup` → Quick Setup).
 No privileged intents are needed. Global slash commands can take up to an hour to appear the first time; set `DEV_GUILD`
 to your test server for instant updates.
 
@@ -42,7 +42,9 @@ Settings are per server (`data/guilds/<id>.json`). Without setup, Pokémon spawn
   after 10 minutes. Battles have Fight / Pokémon / Bag / Run / Forfeit buttons, and your move menu is **private**,
   so your opponent can't see what you picked. `/battle` sends a challenge the other trainer has to **Accept**.
 * **All 1,025 Pokémon (Gen 1–9)** plus regional forms (Alolan, Galarian, Hisuian, Paldean). Megas and other battle forms are in the Pokédex.
-* **A real Pokédex**: `/dex pokemon:` shows the Pokédex entry text, category, typing, base stats, abilities (with descriptions),
+* **Pokédex device**: `/dex` draws a red Pokédex with a sprite screen and Info / Stats / Evolution / Types screens,
+  plus buttons for the previous and next number, shiny colours, other forms and the full text entry.
+* **A real Pokédex**: **📄 All details** shows the Pokédex entry text, category, typing, base stats, abilities (with descriptions),
   height/weight, gender ratio, catch rate, growth rate, EV yield, egg groups, the full evolution tree with methods,
   type weaknesses and resistances, Smogon/Showdown tier and other forms (`shiny: True` for the shiny sprite).
   `/dex` shows your seen/caught progress per generation, `/dexmissing` lists what you still need.

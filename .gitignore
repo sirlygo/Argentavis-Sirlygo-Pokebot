@@ -2,6 +2,7 @@ discord/
 discord-2.0.0.dist-info/
 discord.py-2.0.1.dist-info/
 __pycache__/
+data/sprite_cache/
 data/users/*.json
 !data/users/.gitkeep
 token

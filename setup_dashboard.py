@@ -36,6 +36,7 @@ REQUIRED_PERMS = {
     "view_channel": "View Channels",
     "send_messages": "Send Messages",
     "embed_links": "Embed Links",
+    "attach_files": "Attach Files",
     "read_message_history": "Read Message History",
 }
 SETUP_PERMS = {"manage_channels": "Manage Channels"}
@@ -508,7 +509,8 @@ async def quick_setup(guild: discord.Guild, reason: str = "Mew setup",
         overwrites = {}
         if guild.me is not None:
             overwrites[guild.me] = discord.PermissionOverwrite(
-                view_channel=True, send_messages=True, embed_links=True, read_message_history=True)
+                view_channel=True, send_messages=True, embed_links=True, attach_files=True,
+                read_message_history=True)
         category = await guild.create_category(names["category"], overwrites=overwrites, reason=reason)
         remember(category)
 

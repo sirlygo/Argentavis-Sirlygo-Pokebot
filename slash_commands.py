@@ -16,6 +16,7 @@ import box_view
 import classes
 import db
 import dex
+import dex_view
 import economy
 import embeds
 import encounters
@@ -177,7 +178,7 @@ def register(tree: app_commands.CommandTree) -> None:
     @app_commands.autocomplete(pokemon=species_autocomplete)
     async def dex_cmd(interaction: discord.Interaction, pokemon: Optional[str] = None, shiny: bool = False):
         if not pokemon:
-            await send(interaction, embed=embeds.dex_progress(interaction.user))
+            await dex_view.open_dex(interaction)
             return
         if pokemon.strip().isdigit():
             number = int(pokemon)
@@ -192,7 +193,7 @@ def register(tree: app_commands.CommandTree) -> None:
                 hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
                 await send(interaction, content=f"I couldn't find a Pokémon called \"{pokemon}\".{hint}", ephemeral=True)
                 return
-        await send(interaction, embed=embeds.pokedex(species, shiny=shiny, viewer_id=interaction.user.id))
+        await dex_view.open_dex(interaction, species, shiny)
 
     @tree.command(name="dexmissing", description="List Pokémon you haven't caught yet")
     @app_commands.describe(generation="Only this generation (1-9)", page="Page number")
