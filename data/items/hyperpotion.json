@@ -1,0 +1,7 @@
+{
+  "name": "Hyper Potion",
+  "price": 60,
+  "battle_heal": 120,
+  "category": "medicine",
+  "description": "A spray-type medicine for treating wounds. It restores the HP of one Pokémon by 120 points."
+}

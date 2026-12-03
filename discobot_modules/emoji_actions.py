@@ -51,7 +51,7 @@ class Emoji_Action:
             #pass it args if we have any.
             #if it's a coroutine, it returns a "coroutine object", 
             #ready for us to await with the await keyword.
-            if args is not ():
+            if args != ():
                 rv = func(args)
             else:
                 rv = func()
@@ -95,20 +95,28 @@ async def action_listen_list(reaction, user):
             if not response:
                 response = ea_response()
             
-            if response.complete_action:
-                active_actions[str(message.id)].remove(a)
-                
-            if response.remove_reaction:
-                await reaction.remove(user)
-                
-            if response.clear_reactions:
-                await reaction.message.clear_reactions()
-                
+            actions = active_actions.get(str(message.id))
+            if response.complete_action and actions and a in actions:
+                actions.remove(a)
+
+            try:
+                if response.remove_reaction:
+                    await reaction.remove(user)
+                if response.clear_reactions:
+                    await reaction.message.clear_reactions()
+            except discord.HTTPException:
+                # Message deleted or missing Manage Messages permission.
+                pass
+
             if response.remove_dis_post:
-                del active_actions[str(message.id)]
-                
+                active_actions.pop(str(message.id), None)
+
             if response.delete_dat_post:
-                await message.delete()
+                try:
+                    await message.delete()
+                except discord.HTTPException:
+                    pass
+            break
     # When a post has no more reactions remove it from the database
     # Check the condition again, in case it's been deleted
     if str(message.id) in active_actions:
@@ -119,7 +127,7 @@ def help_list(a_list:list):
     """
     Easy way to print a block of text that shows each emoji.
     """
-    helps = map(str, a) # Calls str() on each action.
+    helps = map(str, a_list) # Calls str() on each action.
     return "\n".join(helps)
 
 @dataclass

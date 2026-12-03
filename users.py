@@ -5,7 +5,9 @@ import time
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import classes
+import dex
 from db import USERS
+import economy
 import embeds
 
 STAT_DISPLAY = {
@@ -92,6 +94,20 @@ def ensure_user_record(uid: int) -> Dict:
 
     if "battles" not in user or not isinstance(user["battles"], list):
         user["battles"] = []
+        changed = True
+
+    for key in ("dex_seen", "dex_caught"):
+        if key not in user or not isinstance(user[key], list):
+            user[key] = []
+            changed = True
+    owned = {entry.get("species") for entry in roster if isinstance(entry.get("species"), int)}
+    missing_caught = owned - set(user["dex_caught"])
+    if missing_caught:
+        user["dex_caught"] = sorted(set(user["dex_caught"]) | missing_caught)
+        changed = True
+    missing_seen = set(user["dex_caught"]) - set(user["dex_seen"])
+    if missing_seen:
+        user["dex_seen"] = sorted(set(user["dex_seen"]) | missing_seen)
         changed = True
 
     if changed:
@@ -207,13 +223,272 @@ def auto_fill_party(uid: int) -> Tuple[bool, str]:
     return True, f"Filled your party with the first {count} Pokémon in your collection."
 
 
-def catch_pokemon(uid: int, mon: classes.Individual) -> None:
+def catch_pokemon(uid: int, mon: classes.Individual, ball: Optional[str] = None) -> None:
     user = ensure_user_record(uid)
+    if ball or not mon.caught_at:
+        mon.mark_caught(ball or mon.ball or "pokeball")
     user.setdefault("pokemon", []).append(mon.to_dict())
     if len(user.setdefault("party", [])) < 6:
         user["party"].append(mon.instance_id)
+    num = mon.species.pokedex_number
+    user["dex_caught"] = sorted(set(user.get("dex_caught", [])) | {num})
+    user["dex_seen"] = sorted(set(user.get("dex_seen", [])) | {num})
     USERS[uid] = user
     USERS.save_item(uid)
+
+
+# ---------------------------------------------------------------------------
+# Pokédex tracking
+# ---------------------------------------------------------------------------
+
+def mark_seen(uid: Optional[int], species_list) -> None:
+    if uid is None or uid not in USERS:
+        return
+    user = ensure_user_record(uid)
+    nums = {s.pokedex_number for s in species_list if s is not None}
+    if not nums - set(user["dex_seen"]):
+        return
+    user["dex_seen"] = sorted(set(user["dex_seen"]) | nums)
+    USERS[uid] = user
+    USERS.save_item(uid)
+
+
+def mark_caught_species(uid: Optional[int], species) -> None:
+    """Register a species as obtained (e.g. after evolving)."""
+    if uid is None or uid not in USERS or species is None:
+        return
+    user = ensure_user_record(uid)
+    num = species.pokedex_number
+    if num in user["dex_caught"] and num in user["dex_seen"]:
+        return
+    user["dex_caught"] = sorted(set(user["dex_caught"]) | {num})
+    user["dex_seen"] = sorted(set(user["dex_seen"]) | {num})
+    USERS[uid] = user
+    USERS.save_item(uid)
+
+
+def dex_status(uid: int, num: int) -> str:
+    if uid not in USERS:
+        return ""
+    user = ensure_user_record(uid)
+    if num in user.get("dex_caught", []):
+        return "caught"
+    if num in user.get("dex_seen", []):
+        return "seen"
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Collection helpers
+# ---------------------------------------------------------------------------
+
+def get_collection_mon(uid: int, index: int) -> Tuple[Optional[int], Optional[classes.Individual]]:
+    """1-based collection index -> (roster position, Individual)."""
+    user = ensure_user_record(uid)
+    roster = user.get("pokemon", [])
+    if index < 1 or index > len(roster):
+        return None, None
+    mon = classes.Individual.from_dict(roster[index - 1])
+    return (index - 1, mon) if mon else (None, None)
+
+
+def save_collection_mon(uid: int, position: int, mon: classes.Individual) -> None:
+    user = ensure_user_record(uid)
+    user["pokemon"][position] = mon.to_dict()
+    USERS[uid] = user
+    USERS.save_item(uid)
+
+
+def save_battle_party(uid: int, individuals) -> None:
+    """Write back Pokémon that changed during a battle (exp, EVs, evolution, moves)."""
+    user = ensure_user_record(uid)
+    by_id = {mon.instance_id: mon for mon in individuals}
+    for pos, entry in enumerate(user.get("pokemon", [])):
+        mon = by_id.get(entry.get("uid"))
+        if mon:
+            user["pokemon"][pos] = mon.to_dict()
+    USERS[uid] = user
+    USERS.save_item(uid)
+
+
+def _parse_index(token: str) -> Optional[int]:
+    try:
+        return int(token)
+    except (TypeError, ValueError):
+        return None
+
+
+async def nickname_command(message, args: Sequence[str]):
+    uid = message.author.id
+    if not args or _parse_index(args[0]) is None:
+        await message.reply("Use `!nick <collection number> <name>` (or no name to clear it).")
+        return
+    pos, mon = get_collection_mon(uid, int(args[0]))
+    if mon is None:
+        await message.reply("I couldn't find that Pokémon in your collection.")
+        return
+    original = message.content.split(maxsplit=2)
+    name = original[2].strip()[:20] if len(original) > 2 else ""
+    mon.nickname = name or None
+    save_collection_mon(uid, pos, mon)
+    await message.reply(f"Your {mon.species.name} is now known as **{mon.get_name()}**!")
+
+
+async def release_command(message, args: Sequence[str]):
+    uid = message.author.id
+    if not args or _parse_index(args[0]) is None:
+        await message.reply("Use `!release <collection number> confirm`. This can't be undone!")
+        return
+    pos, mon = get_collection_mon(uid, int(args[0]))
+    if mon is None:
+        await message.reply("I couldn't find that Pokémon in your collection.")
+        return
+    if len(args) < 2 or args[1].lower() != "confirm":
+        await message.reply(f"Are you sure you want to release **{mon.display()}**? Type `!release {args[0]} confirm`.")
+        return
+    user = ensure_user_record(uid)
+    user["pokemon"].pop(pos)
+    user["party"] = [pid for pid in user["party"] if pid != mon.instance_id]
+    USERS[uid] = user
+    USERS.save_item(uid)
+    await message.reply(f"{mon.get_name()} was released. Bye-bye, {mon.get_name()}!")
+
+
+LEARN_COST_OTHER = 50
+
+
+async def learn_command(message, args: Sequence[str]):
+    """!learn <collection #> <move name> [slot 1-4]"""
+    uid = message.author.id
+    if len(args) < 2 or _parse_index(args[0]) is None:
+        await message.reply(
+            "Use `!learn <collection number> <move> [slot]`. Level-up moves up to the Pokémon's level are free; "
+            f"TM/tutor/egg moves cost {LEARN_COST_OTHER} BP. See `!moves <number>` for options."
+        )
+        return
+    pos, mon = get_collection_mon(uid, int(args[0]))
+    if mon is None:
+        await message.reply("I couldn't find that Pokémon in your collection.")
+        return
+    slot = None
+    move_tokens = list(args[1:])
+    if len(move_tokens) > 1 and move_tokens[-1].isdigit():
+        slot = int(move_tokens.pop())
+    move, suggestions = dex.search_move(" ".join(move_tokens))
+    if not move:
+        hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
+        await message.reply(f"I don't know that move.{hint}")
+        return
+    move_id = move["id"]
+    if move_id in mon.moves:
+        await message.reply(f"{mon.get_name()} already knows {move['name']}!")
+        return
+    ls = mon.species.learnset()
+    levelup = {mv: lvl for lvl, mv in reversed(ls.get("levelup", []))}
+    cost = 0
+    if move_id in levelup:
+        if levelup[move_id] > mon.level:
+            await message.reply(f"{mon.get_name()} learns {move['name']} at Lv{levelup[move_id]}.")
+            return
+    elif move_id in ls.get("other", []):
+        cost = LEARN_COST_OTHER
+    else:
+        await message.reply(f"{mon.species.name} can't learn {move['name']}.")
+        return
+    if len(mon.moves) >= 4 and slot is None:
+        await message.reply(
+            f"{mon.get_name()} already knows 4 moves: {', '.join(mon.get_move_names())}. "
+            f"Add the slot to forget, e.g. `!learn {args[0]} {move['name'].lower()} 2`."
+        )
+        return
+    user = ensure_user_record(uid)
+    if cost and user.get("bp", 0) < cost:
+        await message.reply(f"Teaching {move['name']} costs {cost} BP. You have {user.get('bp', 0)}.")
+        return
+    forgotten = ""
+    if len(mon.moves) >= 4:
+        if not 1 <= slot <= 4:
+            await message.reply("Pick a move slot between 1 and 4.")
+            return
+        forgotten = dex.get_move(mon.moves[slot - 1])["name"]
+        mon.moves[slot - 1] = move_id
+    else:
+        mon.moves.append(move_id)
+    if cost:
+        user["bp"] -= cost
+    save_collection_mon(uid, pos, mon)
+    text = f"1, 2, and… Poof! {mon.get_name()} forgot {forgotten} and… " if forgotten else ""
+    text += f"{mon.get_name()} learned **{move['name']}**!"
+    if cost:
+        text += f" (-{cost} BP)"
+    await message.reply(text)
+
+
+async def evolve_command(message, args: Sequence[str]):
+    """!evolve <collection #> [item or target species]"""
+    uid = message.author.id
+    if not args or _parse_index(args[0]) is None:
+        await message.reply("Use `!evolve <collection number> [item or target]`, e.g. `!evolve 3 fire stone`.")
+        return
+    pos, mon = get_collection_mon(uid, int(args[0]))
+    if mon is None:
+        await message.reply("I couldn't find that Pokémon in your collection.")
+        return
+    extra = " ".join(args[1:]).strip()
+    item_key = dex.to_id(extra) if extra else None
+    owned_item = item_key if item_key and economy.user_item_count(uid, item_key) > 0 else None
+    options = mon.evolution_options(owned_item)
+    if not options:
+        await message.reply(f"{mon.species.name} doesn't evolve.")
+        return
+    target_species = classes.Species.load_index(extra) if extra and not owned_item else None
+    ready = [(t, m) for t, m, ok in options if ok]
+    if target_species:
+        ready = [(t, m) for t, m in ready if t == target_species]
+    if not ready:
+        lines = [f"• **{t.name}** — {m}" for t, m, _ in options]
+        tip = ""
+        if item_key and not owned_item:
+            tip = f"\nYou don't have a {extra}. Check the `!shop`."
+        await message.reply(f"{mon.get_name()} isn't ready to evolve yet. Ways it can evolve:\n" + "\n".join(lines) + tip)
+        return
+    if len(ready) > 1 and not target_species:
+        names = ", ".join(t.name for t, _ in ready)
+        await message.reply(f"{mon.get_name()} can evolve into: {names}. Add the name, e.g. `!evolve {args[0]} {ready[0][0].name.lower()}`.")
+        return
+    target, method = ready[0]
+    if owned_item and target.data.get("evoType") in ("useItem", "levelHold", "trade"):
+        if not economy.user_spend_item(uid, owned_item, 1):
+            await message.reply("You don't have that item anymore!")
+            return
+    old_name = mon.species.name
+    mon.evolve(target)
+    events = {"moves": []}
+    mon._learn_level_moves(0, 0, events, evolved=True)
+    save_collection_mon(uid, pos, mon)
+    mark_caught_species(uid, target)
+    extra_text = ("\n" + "\n".join(f"{mon.get_name()} {e}" for e in events["moves"])) if events["moves"] else ""
+    await message.reply(f"What? {old_name} is evolving!\nCongratulations! Your {old_name} evolved into **{target.name}**!{extra_text}",
+                        embed=embeds.pokemon_summary(mon))
+
+
+async def moves_command(message, args: Sequence[str]):
+    uid = message.author.id
+    if not args or _parse_index(args[0]) is None:
+        await message.reply("Use `!moves <collection number>` to see what a Pokémon knows and can learn.")
+        return
+    _, mon = get_collection_mon(uid, int(args[0]))
+    if mon is None:
+        await message.reply("I couldn't find that Pokémon in your collection.")
+        return
+    await message.reply(embed=embeds.movepool(mon, int(args[0])))
+
+
+async def box_command(message, args: Sequence[str]):
+    uid = message.author.id
+    page = _parse_index(args[0]) if args else 1
+    roster = [mon for _, mon in roster_with_ids(uid)]
+    await message.reply(embed=embeds.box(message.author, roster, page or 1))
 
 
 def _resolve_stat_key(token: str) -> Optional[str]:

@@ -6,4 +6,5 @@ data/users/*.json
 !data/users/.gitkeep
 token
 bujo.txt
-fiverr readme.txt
+fiverr readme.txtnode_modules/
+package-lock.json

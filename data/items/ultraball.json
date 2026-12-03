@@ -2,5 +2,6 @@
   "name": "Ultra Ball",
   "price": 50,
   "catch_rate": 2.0,
-  "description": "An ultra-high performance Ball with a higher success rate for catching Pokémon than a Great Ball."
+  "description": "An ultra-high performance Ball with a higher success rate for catching Pokémon than a Great Ball.",
+  "category": "ball"
 }
