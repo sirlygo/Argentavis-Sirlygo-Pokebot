@@ -7,7 +7,6 @@ from typing import List, Optional, Tuple
 import discobot_modules.text_coloring as tc
 from db import USERS
 from db import ITEMS
-import embeds
 
 """
 This module handles inventory and shop system.
@@ -53,51 +52,27 @@ def resolve_item(text: str) -> Tuple[Optional[str], List[str]]:
     return None, [ITEMS[c]["name"] for c in close]
 
 
-async def send_shop_screen(message, args=()):
-    category = None
-    if args:
-        wanted = args[0].lower()
-        for cat in CATEGORY_ORDER:
-            if wanted.startswith(cat[:3]) or wanted in CATEGORY_NAMES[cat].lower():
-                category = cat
-        if wanted in ("balls", "pokeballs"):
-            category = "ball"
-        if wanted in ("evo", "stones", "evolution"):
-            category = "evolution"
-    em = embeds.shop(category)
-    await message.reply(embed=em)
-
-
-async def bag(message):
-    await message.reply(embed=embeds.bag(message.author))
-
-
-async def buy(message, item_key, qty: int = 1):
-    uid = message.author.id
+def purchase(uid, item_key, qty: int = 1) -> Tuple[bool, str]:
+    """Buy items with BP. Returns (success, message)."""
     if uid not in USERS:
-        print(f"{tc.R}Cannot grant item {tc.W}\"{item_key}\"{tc.R} to user because there is no user with this uid:\n{tc.B}{uid}{tc.W}")
-        return
+        return False, "You don't have a profile yet. Try `/profile`."
     if item_key not in ITEMS:
-        await message.reply("That item isn't in stock right now.")
-        return
+        return False, "That item isn't in stock right now."
     qty = max(1, min(99, int(qty)))
     item = ITEMS[item_key]
     user = USERS[uid]
     item_name = item["name"]
     total = item["price"] * qty
-    if user["bp"] < total:
-        await message.reply(
-            f"{qty}× {item_name} costs {total} BP and you have {user['bp']}. "
-            "Come back when you're a little... *mmmm...* Richer."
-        )
-        return
+    if user.get("bp", 0) < total:
+        return False, (f"{qty}× {item_name} costs {total} BP and you have {user.get('bp', 0)}. "
+                       "Come back when you're a little... *mmmm...* Richer.")
     user_gain_item(uid, item_key, qty)
     user = USERS[uid]
     user["bp"] -= total
     USERS[uid] = user
     USERS.save_item(uid)
     plural = f"{qty}× " if qty > 1 else ""
-    await message.reply(f"Here's your {plural}{item_name}! That'll be {total} BP. We hope to see you again!")
+    return True, f"Here's your {plural}{item_name}! That'll be {total} BP. We hope to see you again!"
 
 
 def user_item_count(uid, item_key):

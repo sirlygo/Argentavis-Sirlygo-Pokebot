@@ -543,7 +543,7 @@ class Individual:
                 self.moves.append(mv)
                 events["moves"].append(f"learned {name}!")
             else:
-                events["moves"].append(f"can learn {name} (use `!learn`).")
+                events["moves"].append(f"can learn {name} (use `/learn`).")
 
     def evolution_options(self, item: Optional[str] = None) -> List[Tuple[Species, str, bool]]:
         """(target, method text, requirement met?) for every possible evolution."""

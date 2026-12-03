@@ -61,7 +61,8 @@ class Action_Timer:
         return rv
 
     def cancel(self):
-        active_timers.remove(self)
+        if self in active_timers:
+            active_timers.remove(self)
 
 class Response_Timer(Action_Timer):
     """
@@ -102,11 +103,11 @@ async def iterate_timers():
     """
     while(DELTA_TIME):
         await asyncio.sleep(DELTA_TIME) # Sleep in seconds.
-        for timer in active_timers:
+        for timer in list(active_timers):  # copy: timers remove themselves when done
             try:
                 await timer.basetick()
-            except exception:
-                print(f"error ticking {timer}")
+            except Exception as error:
+                print(f"error ticking {timer}: {error!r}")
             
 async def listen_timers(message):
     """

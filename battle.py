@@ -1,13 +1,9 @@
 """
-Interactive Discord battles built on battle_engine.
+Interactive Discord battles built on battle_engine, controlled with buttons.
 
-Controls (reactions on the battle message):
-  1️⃣-4️⃣  use a move (default mode)
-  🔄      switch mode: then 1️⃣-6️⃣ picks a party slot
-  🎒      bag mode: then 1️⃣-6️⃣ picks an item (potions, status heals, Poké Balls in wild battles)
-  ⚔️      back to move selection
-  🏃      run (wild battles only)
-`!forfeit` ends a battle you're stuck in.
+The public battle message has Fight / Switch / Bag / Run / Forfeit buttons.
+Pressing one opens a menu only you can see (so your opponent can't see
+your choice). Recharge turns and two-turn moves are handled automatically.
 """
 from __future__ import annotations
 
@@ -16,9 +12,6 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence
 
 import discord
-
-from discobot_modules import emoji_actions
-from discobot_modules.emoji_actions import Emoji_Action, ea_response
 
 from db import ITEMS
 
@@ -68,10 +61,157 @@ def user_in_battle(user_id: int) -> bool:
     return True
 
 
-class BattleSession:
-    MENU_EMOJIS = {"⚔️": "move", "🔄": "switch", "🎒": "item", "🏃": "run"}
-    NUMBER_EMOJIS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
+async def _ephemeral(interaction: discord.Interaction, content: str = None, **kwargs) -> None:
+    if interaction.response.is_done():
+        await interaction.followup.send(content, ephemeral=True, **kwargs)
+    else:
+        await interaction.response.send_message(content, ephemeral=True, **kwargs)
 
+
+# ---------------------------------------------------------------------------
+# Views
+# ---------------------------------------------------------------------------
+
+class BattleView(discord.ui.View):
+    """Buttons on the public battle message."""
+
+    def __init__(self, session: "BattleSession"):
+        super().__init__(timeout=None)
+        self.session = session
+        if session.battle_type != "wild":
+            self.remove_item(self.run_button)
+
+    @discord.ui.button(label="Fight", emoji="⚔️", style=discord.ButtonStyle.danger)
+    async def fight_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.session.open_menu(interaction, "fight")
+
+    @discord.ui.button(label="Pokémon", emoji="🔄", style=discord.ButtonStyle.primary)
+    async def switch_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.session.open_menu(interaction, "switch")
+
+    @discord.ui.button(label="Bag", emoji="🎒", style=discord.ButtonStyle.success)
+    async def bag_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.session.open_menu(interaction, "bag")
+
+    @discord.ui.button(label="Run", emoji="🏃", style=discord.ButtonStyle.secondary)
+    async def run_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.session.open_menu(interaction, "run")
+
+    @discord.ui.button(label="Forfeit", emoji="🏳️", style=discord.ButtonStyle.secondary)
+    async def forfeit_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.session.open_menu(interaction, "forfeit")
+
+
+class ActionMenu(discord.ui.View):
+    """An ephemeral menu for one player. Goes stale when the turn moves on."""
+
+    def __init__(self, session: "BattleSession", idx: int):
+        super().__init__(timeout=180)
+        self.session = session
+        self.idx = idx
+        self.turn = session.engine.turn
+        self.mode = session.modes[idx]
+
+    def stale(self) -> bool:
+        s = self.session
+        return s.finished or s.engine.turn != self.turn or s.modes[self.idx] != self.mode
+
+    async def choose(self, interaction: discord.Interaction, action: Optional[be.Action], label: str) -> None:
+        if self.stale():
+            await interaction.response.edit_message(content="This menu is out of date. Use the buttons on the battle again.",
+                                                    embed=None, view=None)
+            return
+        await interaction.response.edit_message(content=f"✅ {label}", embed=None, view=None)
+        await self.session.submit(self.idx, action)
+
+
+class MoveMenu(ActionMenu):
+    def __init__(self, session: "BattleSession", idx: int):
+        super().__init__(session, idx)
+        mon = session.engine.sides[idx].active
+        usable = session.engine.usable_moves(idx)
+        for move in mon.moves():
+            pp = mon.pp.get(move["id"], 0)
+            button = discord.ui.Button(
+                label=f"{move['name']} · {pp} PP"[:80],
+                emoji=dex.TYPE_EMOJI.get(move["type"]) or None,
+                style=discord.ButtonStyle.primary if move["category"] != "Status" else discord.ButtonStyle.secondary,
+                disabled=pp <= 0,
+            )
+            button.callback = self._make(move)
+            self.add_item(button)
+        if not usable:
+            struggle = discord.ui.Button(label="Struggle", style=discord.ButtonStyle.danger)
+            struggle.callback = self._make(dex.get_move("struggle"))
+            self.add_item(struggle)
+
+    def _make(self, move: dict):
+        async def callback(interaction: discord.Interaction):
+            await self.choose(interaction, be.Action("move", move_id=move["id"]), f"You chose **{move['name']}**.")
+        return callback
+
+
+class PartyMenu(ActionMenu):
+    def __init__(self, session: "BattleSession", idx: int):
+        super().__init__(session, idx)
+        side = session.engine.sides[idx]
+        for slot, mon in enumerate(side.mons):
+            state = "fainted" if mon.fainted else f"{mon.hp}/{mon.max_hp} HP"
+            button = discord.ui.Button(
+                label=f"{mon.individual.get_name()} Lv{mon.level} · {state}"[:80],
+                style=discord.ButtonStyle.success if side.can_switch_to(slot) else discord.ButtonStyle.secondary,
+                disabled=not side.can_switch_to(slot),
+                row=slot // 3,
+            )
+            button.callback = self._make(slot, mon)
+            self.add_item(button)
+
+    def _make(self, slot: int, mon: be.BattleMon):
+        async def callback(interaction: discord.Interaction):
+            await self.choose(interaction, be.Action("switch", slot=slot), f"Go, **{mon.individual.get_name()}**!")
+        return callback
+
+
+class BagMenu(ActionMenu):
+    def __init__(self, session: "BattleSession", idx: int, options: List[str], uid: int):
+        super().__init__(session, idx)
+        select = discord.ui.Select(
+            placeholder="Choose an item…",
+            options=[
+                discord.SelectOption(label=f"{ITEMS[k]['name']} ×{_item_count(uid, k)}", value=k,
+                                     description=ITEMS[k].get("description", "")[:100])
+                for k in options
+            ],
+        )
+        select.callback = self._make(select)
+        self.add_item(select)
+
+    def _make(self, select: discord.ui.Select):
+        async def callback(interaction: discord.Interaction):
+            key = select.values[0]
+            await self.choose(interaction, be.Action("item", item_key=key), f"You used a **{ITEMS[key]['name']}**.")
+        return callback
+
+
+class ConfirmForfeit(ActionMenu):
+    @discord.ui.button(label="Yes, forfeit", style=discord.ButtonStyle.danger)
+    async def yes(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.session.finished:
+            await interaction.response.edit_message(content="The battle is already over.", view=None)
+            return
+        await interaction.response.edit_message(content="🏳️ You forfeited.", view=None)
+        await self.session.forfeit(interaction.user.id)
+
+    @discord.ui.button(label="Keep battling", style=discord.ButtonStyle.secondary)
+    async def no(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.edit_message(content="Keep it up!", view=None)
+
+
+# ---------------------------------------------------------------------------
+# Session
+# ---------------------------------------------------------------------------
+
+class BattleSession:
     def __init__(self, channel, challenger: BattleParticipant, opponent: BattleParticipant,
                  battle_type: str = "trainer", level: Optional[int] = None) -> None:
         self.channel = channel
@@ -87,36 +227,30 @@ class BattleSession:
         )
         self.modes: List[str] = ["move", "move"]
         self.pending: Dict[int, be.Action] = {}
-        self.item_options: Dict[int, List[str]] = {0: [], 1: []}
         self.last_log: List[str] = []
-        self.notice: List[str] = ["", ""]
         self.message: Optional[discord.Message] = None
+        self.view: Optional[BattleView] = None
         self.finished = False
         self.result: Optional[BattleResult] = None
         self.last_activity = time.time()
 
-    # ------------------------------------------------------------------ setup
-    async def start(self) -> None:
+    async def start(self) -> discord.Message:
         self.last_log = self.engine.start()
-        self.message = await self.channel.send(embed=self._build_embed())
+        self.view = BattleView(self)
+        mentions = " ".join(f"<@{p.user_id}>" for p in self.participants if p.user_id is not None)
+        self.message = await self.channel.send(mentions, embed=self._build_embed(), view=self.view)
         ACTIVE_SESSIONS[self.message.id] = self
         for p in self.participants:
             if p.user_id is not None:
                 USER_SESSIONS[p.user_id] = self
-        actions: List[Emoji_Action] = []
-        for emoji, action in self.MENU_EMOJIS.items():
-            if action == "run" and self.battle_type != "wild":
-                continue
-            actions.append(Emoji_Action(emoji, action, _menu_callback, args=(self, action), pass_user=True))
-        for idx, emoji in enumerate(self.NUMBER_EMOJIS):
-            actions.append(Emoji_Action(emoji, f"option_{idx + 1}", _number_callback, args=(self, idx), pass_user=True))
-        await emoji_actions.action_button_list(self.message, actions)
         await self._advance()
+        return self.message
 
     def _unregister(self) -> None:
         if self.message:
             ACTIVE_SESSIONS.pop(self.message.id, None)
-            emoji_actions.active_actions.pop(str(self.message.id), None)
+        if self.view:
+            self.view.stop()
         for p in self.participants:
             if p.user_id is not None and USER_SESSIONS.get(p.user_id) is self:
                 USER_SESSIONS.pop(p.user_id, None)
@@ -128,81 +262,68 @@ class BattleSession:
         return None
 
     # --------------------------------------------------------------- input
-    async def on_menu_action(self, action: str, user) -> ea_response:
-        idx = self._side_for(user.id)
-        if self.finished or idx is None:
-            return ea_response(complete_action=False)
-        self.last_activity = time.time()
-        side = self.engine.sides[idx]
-        if self.modes[idx] in ("ready", "forced_switch"):
-            return ea_response(complete_action=False)
-        if action == "move":
-            self.modes[idx] = "move"
-        elif action == "switch":
-            if not any(side.can_switch_to(i) for i in range(len(side.mons))):
-                self.notice[idx] = "No other Pokémon can battle!"
-            else:
-                self.modes[idx] = "switch"
-        elif action == "item":
-            options = [k for k in BATTLE_ITEMS if _item_count(user.id, k) > 0]
-            if self.battle_type != "wild":
-                options = [k for k in options if "catch_rate" not in ITEMS[k]]
-            if not options:
-                self.notice[idx] = "Your bag has nothing usable here. Buy items with `!shop`."
-            else:
-                self.item_options[idx] = options
-                self.modes[idx] = "item"
-        elif action == "run":
-            await self._queue(idx, be.Action("run"))
-            return ea_response(complete_action=False)
-        await self._refresh()
-        return ea_response(complete_action=False)
-
-    async def on_number(self, index: int, user) -> ea_response:
-        idx = self._side_for(user.id)
-        if self.finished or idx is None:
-            return ea_response(complete_action=False)
+    async def open_menu(self, interaction: discord.Interaction, kind: str) -> None:
+        idx = self._side_for(interaction.user.id)
+        if idx is None:
+            await _ephemeral(interaction, "This isn't your battle! Start your own with `/battle`.")
+            return
+        if self.finished:
+            await _ephemeral(interaction, "This battle is over.")
+            return
         self.last_activity = time.time()
         side = self.engine.sides[idx]
         mode = self.modes[idx]
-        self.notice[idx] = ""
-        if mode == "forced_switch":
-            if not side.can_switch_to(index):
-                self.notice[idx] = "Pick a healthy Pokémon from your party."
-                await self._refresh()
-            else:
-                self.last_log += self.engine.forced_switch(idx, index)
-                self.modes[idx] = "move"
-                await self._advance()
-            return ea_response(complete_action=False)
-        if mode == "move":
-            moves = side.active.moves()
-            if not self.engine.usable_moves(idx):
-                await self._queue(idx, be.Action("move", move_id="struggle"))
-            elif index >= len(moves):
-                self.notice[idx] = "That move slot is empty."
-                await self._refresh()
-            elif side.active.pp.get(moves[index]["id"], 0) <= 0:
-                self.notice[idx] = f"{moves[index]['name']} is out of PP!"
-                await self._refresh()
-            else:
-                await self._queue(idx, be.Action("move", move_id=moves[index]["id"]))
-        elif mode == "switch":
-            if not side.can_switch_to(index):
-                self.notice[idx] = "You can't switch to that slot."
-                await self._refresh()
-            else:
-                await self._queue(idx, be.Action("switch", slot=index))
-        elif mode == "item":
-            options = self.item_options.get(idx, [])
-            if index >= len(options):
-                self.notice[idx] = "That item slot is empty."
-                await self._refresh()
-            else:
-                await self._queue(idx, be.Action("item", item_key=options[index]))
-        return ea_response(complete_action=False)
+        if kind == "forfeit":
+            await _ephemeral(interaction, "Are you sure you want to forfeit?", view=ConfirmForfeit(self, idx))
+            return
+        if mode == "ready":
+            await _ephemeral(interaction, "You've already chosen. Waiting for the other trainer…")
+            return
+        if mode == "forced_switch" or kind == "switch":
+            if not any(side.can_switch_to(i) for i in range(len(side.mons))):
+                await _ephemeral(interaction, "You have no other Pokémon that can battle!")
+                return
+            prompt = "Choose your next Pokémon:" if mode == "forced_switch" else "Switch to which Pokémon?"
+            await _ephemeral(interaction, prompt, view=PartyMenu(self, idx))
+            return
+        if kind == "fight":
+            mon = side.active
+            lines = []
+            for move in mon.moves():
+                bp = move.get("basePower") or "—"
+                acc = "—" if move.get("accuracy") is True else f"{move.get('accuracy')}%"
+                eff = ""
+                foe = self.engine.sides[1 - idx].active
+                if move["category"] != "Status" and not foe.fainted:
+                    mult = dex.type_effectiveness(move["type"], foe.types)
+                    eff = {0: " · ❌ no effect", 0.25: " · ⬇️ not very effective", 0.5: " · ⬇️ not very effective",
+                           2: " · ⬆️ super effective", 4: " · ⬆️ super effective"}.get(mult, "")
+                lines.append(f"{dex.TYPE_EMOJI.get(move['type'], '')} **{move['name']}** · {move['category']} · {bp} BP · {acc}{eff}")
+            embed = discord.Embed(title=f"What will {mon.name} do?", description="\n".join(lines), color=0xE12005)
+            await _ephemeral(interaction, embed=embed, view=MoveMenu(self, idx))
+        elif kind == "bag":
+            options = [k for k in BATTLE_ITEMS if k in ITEMS and _item_count(interaction.user.id, k) > 0]
+            if self.battle_type != "wild":
+                options = [k for k in options if "catch_rate" not in ITEMS[k]]
+            if not options:
+                await _ephemeral(interaction, "Your bag has nothing usable here. Buy items with `/shop`.")
+                return
+            await _ephemeral(interaction, "Open your bag:", view=BagMenu(self, idx, options, interaction.user.id))
+        elif kind == "run":
+            await _ephemeral(interaction, "You try to run…")
+            await self.submit(idx, be.Action("run"))
 
-    async def _queue(self, idx: int, action: be.Action) -> None:
+    async def submit(self, idx: int, action: be.Action) -> None:
+        """Called by the menus once a player has picked an action."""
+        if self.finished:
+            return
+        self.last_activity = time.time()
+        if self.modes[idx] == "forced_switch":
+            if action.kind == "switch" and action.slot is not None:
+                self.last_log += self.engine.forced_switch(idx, action.slot)
+                self.modes[idx] = "move"
+            await self._advance()
+            return
         self.pending[idx] = action
         self.modes[idx] = "ready"
         await self._advance()
@@ -214,7 +335,6 @@ class BattleSession:
         for _ in range(20):  # guard against loops
             if engine.finished:
                 break
-            # Forced switches first (they don't use a turn).
             waiting_switch = False
             for idx in engine.pending_forced_switches():
                 if engine.sides[idx].is_ai:
@@ -277,37 +397,16 @@ class BattleSession:
         lines.append(f"Party: {party}")
         return "\n".join(lines)
 
-    def _controls_text(self, idx: int) -> Optional[str]:
-        side = self.engine.sides[idx]
-        if side.is_ai:
+    def _status_line(self, idx: int) -> Optional[str]:
+        p = self.participants[idx]
+        if p.user_id is None:
             return None
         mode = self.modes[idx]
-        mon = side.active
-        lines: List[str] = []
         if mode == "ready":
-            lines.append("✅ Action chosen. Waiting for the other trainer…")
-        elif mode == "forced_switch" or mode == "switch":
-            lines.append("**Choose a Pokémon to send out:**" if mode == "forced_switch" else "**Switch to:** (⚔️ to go back)")
-            for i, m in enumerate(side.mons):
-                marker = "▶️ " if i == side.active_index else ""
-                state = "fainted" if m.fainted else f"{m.hp}/{m.max_hp} HP"
-                lines.append(f"{self.NUMBER_EMOJIS[i]} {marker}{m.individual.display()} — {state}")
-        elif mode == "item":
-            lines.append("**Bag:** (⚔️ to go back)")
-            for i, key in enumerate(self.item_options.get(idx, [])):
-                lines.append(f"{self.NUMBER_EMOJIS[i]} {ITEMS[key]['name']} ×{_item_count(side.user_id, key)}")
-        else:
-            for i, move in enumerate(mon.moves()):
-                pp = mon.pp.get(move["id"], 0)
-                bp = move.get("basePower") or "—"
-                lines.append(f"{self.NUMBER_EMOJIS[i]} **{move['name']}** {dex.TYPE_EMOJI.get(move['type'], '')} {move['category']} · {bp} BP · {pp} PP")
-            if not self.engine.usable_moves(idx):
-                lines.append("Out of PP! Pick any number to Struggle.")
-            extra = "🔄 switch · 🎒 bag" + (" · 🏃 run" if self.battle_type == "wild" else "")
-            lines.append(extra)
-        if self.notice[idx]:
-            lines.append(f"⚠️ {self.notice[idx]}")
-        return "\n".join(lines)
+            return f"✅ **{p.name}** is ready"
+        if mode == "forced_switch":
+            return f"🔄 **{p.name}**, press **Pokémon** to send out your next Pokémon"
+        return f"⏳ **{p.name}** is choosing… (press **Fight**)"
 
     def _build_embed(self) -> discord.Embed:
         title = "⚔️ Trainer Battle" if self.battle_type == "trainer" else "🌿 Wild Battle"
@@ -324,19 +423,18 @@ class BattleSession:
         log = "\n".join(self.last_log)
         if log:
             em.add_field(name="Battle log", value=_trim(log), inline=False)
-        for idx, p in enumerate(self.participants):
-            controls = self._controls_text(idx)
-            if controls:
-                em.add_field(name=f"{p.name}'s controls", value=_trim(controls), inline=False)
+        status = [line for line in (self._status_line(0), self._status_line(1)) if line]
+        if status:
+            em.add_field(name="Waiting on", value="\n".join(status), inline=False)
         foe = self.engine.sides[1].active
-        em.set_thumbnail(url=foe.individual.species.naive_image(foe.individual.shiny))
-        em.set_footer(text="Pick moves with 1️⃣-4️⃣ · `!forfeit` to give up")
+        em.set_thumbnail(url=foe.individual.species.battle_sprite(foe.individual.shiny))
+        em.set_footer(text="Your move menu is private: only you can see it.")
         return em
 
     async def _refresh(self) -> None:
         if self.message and not self.finished:
             try:
-                await self.message.edit(embed=self._build_embed())
+                await self.message.edit(embed=self._build_embed(), view=self.view)
             except discord.HTTPException:
                 pass
 
@@ -371,10 +469,9 @@ class BattleSession:
         self._unregister()
         if self.message:
             try:
-                await self.message.clear_reactions()
+                await self.message.edit(embed=embeds.battle(self.result), view=None)
             except discord.HTTPException:
                 pass
-            await self.message.edit(embed=embeds.battle(self.result))
 
     def _distribute_bp(self) -> Dict[int, int]:
         engine = self.engine
@@ -469,19 +566,19 @@ def _trim(text: str, limit: int = 1024) -> str:
     return "…" + text[-(limit - 1):]
 
 
-async def start_trainer_battle(message, challenger_id, challenger_name, challenger_party,
-                               opponent_id, opponent_name, opponent_party, level: Optional[int] = None) -> None:
-    challenger = BattleParticipant(challenger_id, challenger_name, challenger_party)
-    opponent = BattleParticipant(opponent_id, opponent_name, opponent_party)
-    session = BattleSession(message.channel, challenger, opponent, "trainer", level)
+async def start_trainer_battle(channel, challenger: BattleParticipant, opponent: BattleParticipant,
+                               level: Optional[int] = None) -> BattleSession:
+    session = BattleSession(channel, challenger, opponent, "trainer", level)
     await session.start()
+    return session
 
 
-async def start_wild_battle(channel, trainer_id, trainer_name, party, wild: classes.Individual) -> None:
+async def start_wild_battle(channel, trainer_id, trainer_name, party, wild: classes.Individual) -> BattleSession:
     challenger = BattleParticipant(trainer_id, trainer_name, party)
     opponent = BattleParticipant(None, f"Wild {wild.species.name}", [wild])
     session = BattleSession(channel, challenger, opponent, "wild")
     await session.start()
+    return session
 
 
 async def forfeit(user_id: int) -> bool:
@@ -491,11 +588,69 @@ async def forfeit(user_id: int) -> bool:
     return await session.forfeit(user_id)
 
 
-async def _menu_callback(payload) -> ea_response:
-    (session, action), user = payload
-    return await session.on_menu_action(action, user)
+class ChallengeView(discord.ui.View):
+    """Sent when someone uses /battle: the opponent has to accept."""
 
+    def __init__(self, challenger, opponent, level: Optional[int], battle_channel):
+        super().__init__(timeout=120)
+        self.challenger = challenger
+        self.opponent = opponent
+        self.level = level
+        self.battle_channel = battle_channel
+        self.message: Optional[discord.Message] = None
+        self.done = False
 
-async def _number_callback(payload) -> ea_response:
-    (session, index), user = payload
-    return await session.on_number(index, user)
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.opponent.id:
+            return True
+        if interaction.user.id == self.challenger.id:
+            # The challenger may only cancel.
+            return True
+        await _ephemeral(interaction, "This challenge isn't for you.")
+        return False
+
+    @discord.ui.button(label="Accept", emoji="⚔️", style=discord.ButtonStyle.success)
+    async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.opponent.id:
+            await _ephemeral(interaction, "Only the challenged trainer can accept.")
+            return
+        if self.done:
+            return
+        for member in (self.challenger, self.opponent):
+            users.register(member)
+            if user_in_battle(member.id):
+                await _ephemeral(interaction, f"{member.display_name} is already in a battle.")
+                return
+        a_party = users.get_party_members(self.challenger.id)
+        b_party = users.get_party_members(self.opponent.id)
+        if not a_party or not b_party:
+            await _ephemeral(interaction, "Both trainers need a party. Use `/party add`.")
+            return
+        self.done = True
+        self.stop()
+        await interaction.response.edit_message(
+            content=f"⚔️ {self.opponent.mention} accepted {self.challenger.mention}'s challenge!", view=None)
+        session = await start_trainer_battle(
+            self.battle_channel,
+            BattleParticipant(self.challenger.id, self.challenger.display_name, a_party),
+            BattleParticipant(self.opponent.id, self.opponent.display_name, b_party),
+            self.level,
+        )
+        if self.battle_channel.id != interaction.channel_id and session.message:
+            await interaction.followup.send(f"The battle is on in {session.message.jump_url}")
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.secondary)
+    async def decline(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.done:
+            return
+        self.done = True
+        self.stop()
+        who = "cancelled" if interaction.user.id == self.challenger.id else "declined"
+        await interaction.response.edit_message(content=f"The challenge was {who}.", view=None)
+
+    async def on_timeout(self) -> None:
+        if not self.done and self.message:
+            try:
+                await self.message.edit(content="The challenge expired.", view=None)
+            except discord.HTTPException:
+                pass

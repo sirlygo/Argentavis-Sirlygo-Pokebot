@@ -9,32 +9,51 @@ Chatting earns battle points (BP) to spend in the shop.
 ```
 pip install -r requirements.txt
 echo "YOUR_BOT_TOKEN" > token        # or set DISCORD_TOKEN
-HOME_CHANNEL=123456789 python3 main.py   # channel id where Pokémon spawn (0 = wherever people chat)
+DEV_GUILD=123456789 python3 main.py  # DEV_GUILD is optional: commands appear in that server instantly
 ```
 
-The bot needs the **Message Content** intent and the Add Reactions / Manage Messages permissions.
+Invite the bot with the **`bot`** and **`applications.commands`** scopes and these permissions: View Channels, Send Messages,
+Embed Links, Read Message History, and **Manage Channels** (only needed for `/setup` → Quick Setup).
+No privileged intents are needed. Global slash commands can take up to an hour to appear the first time; set `DEV_GUILD`
+to your test server for instant updates.
+
+### Server setup
+
+A server admin (Manage Server permission) runs **`/setup`** to open the dashboard:
+
+* **✨ Quick Setup** creates a *Pokémon* category with `#wild-pokemon` (spawns), `#battle-arena` (trainer battles)
+  and `#pokemon-center` (with a getting-started guide), and wires them up.
+* Dropdowns pick existing **spawn channels** (up to 5), the **battle channel** and the **spawn rate** (off → very frequent).
+* **🧪 Test Spawn** makes a wild Pokémon appear right away.
+* **🗑️ Remove Mew Channels** deletes only the channels Quick Setup created (with a confirmation).
+
+Settings are per server (`data/guilds/<id>.json`). Without setup, Pokémon spawn in whatever channel people chat in.
 
 ## Features
 
+* **Slash commands everywhere** with autocomplete for Pokémon, moves, abilities, items and your own collection.
+  Type `/` in Discord or use `/help`.
+* **Buttons instead of reactions**: wild Pokémon have Battle / Poké Ball / Great Ball / Ultra Ball buttons and run away
+  after 10 minutes. Battles have Fight / Pokémon / Bag / Run / Forfeit buttons, and your move menu is **private**,
+  so your opponent can't see what you picked. `/battle` sends a challenge the other trainer has to **Accept**.
 * **All 1,025 Pokémon (Gen 1–9)** plus regional forms (Alolan, Galarian, Hisuian, Paldean). Megas and other battle forms are in the Pokédex.
-* **A real Pokédex**: `!dex <name or #>` shows the Pokédex entry text, category, typing, base stats, abilities (with descriptions),
+* **A real Pokédex**: `/dex pokemon:` shows the Pokédex entry text, category, typing, base stats, abilities (with descriptions),
   height/weight, gender ratio, catch rate, growth rate, EV yield, egg groups, the full evolution tree with methods,
-  type weaknesses and resistances, Smogon/Showdown tier and other forms. Add `shiny` to see the shiny sprite.
-  `!dex` shows your seen/caught progress per generation, `!dex missing [gen]` lists what you still need.
-  Also `!move`, `!ability` and `!type`.
+  type weaknesses and resistances, Smogon/Showdown tier and other forms (`shiny: True` for the shiny sprite).
+  `/dex` shows your seen/caught progress per generation, `/dexmissing` lists what you still need.
+  Also `/move`, `/ability` and `/type`.
 * **Individual Pokémon** have IVs, EVs, natures, abilities (1/50 chance of the hidden ability), gender, friendship,
   real growth-rate experience curves and real stats. Shinies are 1/4096 and use shiny sprites.
 * **Showdown-accurate battles**: real base stats, ~830 moves with their real power, accuracy, PP, priority and effects,
   learnsets, the type chart, STAB, critical hits, stat stages, burn/paralysis/poison/toxic/sleep/freeze, confusion,
   flinching, protect, recoil/drain, multi-hit moves, weather and many common abilities (Intimidate, Levitate, Sturdy,
-  Huge Power, Adaptability, Technician, Multiscale, absorb abilities…). Choose moves with reactions.
-  `!battle @someone 50` levels every Pokémon to 50 for a fair fight.
+  Huge Power, Adaptability, Technician, Multiscale, absorb abilities…). `/battle level:` sets every Pokémon to Lv 5/50/100.
 * **Wild battles**: weaken a wild Pokémon and throw balls from your bag, using the Gen 3/4 catch formula (HP and status matter).
 * **Progression**: Pokémon gain experience and EVs from battles, learn moves as they level up, and evolve:
-  automatically for level evolutions, or with `!evolve` for stones, trade items, friendship and special methods.
-  `!learn` teaches level-up moves for free and TM/tutor/egg moves for BP.
-
-Run `!help` in Discord for the full command list.
+  automatically for level evolutions, or with `/evolve` for stones, trade items, friendship and special methods.
+  `/learn` teaches level-up moves for free and TM/tutor/egg moves for BP.
+* **Admin tools**: `/admin spawn` for server managers; `/admin givebp|giveitem|givepokemon|save|shutdown|sync` for bot
+  owners only (profiles are shared across servers). Add owners with the `BOT_OWNERS` environment variable.
 
 ## Game data
 
@@ -50,6 +69,15 @@ python3 tools/build_data.py /tmp/showdown.json
 
 
 ## Changelog
+
+#### 2.0.0
+
+* Every command is now a slash command (with autocomplete); the old `!` prefix commands are gone
+* `/setup` dashboard: Quick Setup creates channels, dropdowns choose spawn/battle channels and spawn rate, per-server settings
+* Battles, wild encounters and the egg timer use buttons instead of reactions; private move menus; challenges must be accepted
+* Wild Pokémon flee after 10 minutes; no more server-specific custom emoji needed
+* No privileged intents required; welcome message on joining a server points admins to `/setup`
+* Economy admin commands restricted to bot owners
 
 #### 1.0.0
 

@@ -54,54 +54,37 @@ def _trim(text: str, limit: int = 1024) -> str:
 ############################
 
 def help():
-    desc = "To get started, ping the bot! Chat to earn BP, catch wild Pokémon, and battle other trainers."
-    em = discord.Embed(title="Mew Pokébot 1.0", description=desc, color=0xA0A1B0)
+    desc = "Wild Pokémon appear as people chat. Catch them, fill your Pokédex, and battle other trainers! Chatting earns BP."
+    em = discord.Embed(title="Mew Pokébot", description=desc, color=0xA0A1B0)
     em.set_thumbnail(url="https://i.pinimg.com/originals/05/51/f5/0551f506725ac1deeaa85d46f8b9a5fd.jpg")
-    em.add_field(name="Earn Battle Points", value="Chatting in the server earns BP. Wild Pokémon spawn as people chat!", inline=False)
     em.add_field(
         name="📖 Pokédex",
         value=(
-            "`!dex <name or #>` full entry (`!dex pikachu shiny`, `!dex alolan vulpix`)\n"
-            "`!dex` your seen/caught progress · `!dex missing [gen]`\n"
-            "`!move <name>` · `!ability <name>` · `!type <type or Pokémon>`"
+            "`/dex` your progress · `/dex pokemon:` a full entry (try `shiny: True`)\n"
+            "`/dexmissing` what you still need · `/move` · `/ability` · `/type`"
         ),
         inline=False,
     )
     em.add_field(
         name="🎒 Your Pokémon",
         value=(
-            "`!summary [#]` stats, IVs, EVs, nature, moves · `!box [page]`\n"
-            "`!party` / `!party add 3` / `remove 1` / `swap 1 3` / `auto`\n"
-            "`!moves <#>` · `!learn <#> <move> [slot]` · `!evolve <#> [item]`\n"
-            "`!nick <#> <name>` · `!release <#>` · `!train <slot> <stat> [sessions]`"
+            "`/profile` · `/summary` · `/box` · `/party view|add|remove|swap|auto`\n"
+            "`/moves` · `/learn` · `/evolve` · `/nickname` · `/release` · `/train`"
         ),
         inline=False,
     )
     em.add_field(
         name="⚔️ Battling",
         value=(
-            "`!battle @trainer` (your levels) · `!battle @trainer 50` / `100` (everyone at that level)\n"
-            "React 1️⃣-4️⃣ for moves, 🔄 to switch, 🎒 for items, 🏃 to run. `!forfeit` to give up.\n"
-            "Wild battles let you weaken and then throw Poké Balls from the 🎒."
+            "`/battle opponent:@trainer` (optional `level:` for a fair fight). They press **Accept**.\n"
+            "Use the **Fight / Pokémon / Bag** buttons: your menu is private. `/forfeit` to give up.\n"
+            "Wild Pokémon: press **Battle** to weaken it, then throw balls from the **Bag**."
         ),
         inline=False,
     )
-    em.add_field(name="🛒 Shop", value="`!shop [balls|medicine|evolution]` · `!buy <item> [qty]` · `!bag`", inline=False)
-    em.add_field(name="🏆 Leaderboards", value="`!leaderboard bp|mons|dex|wins|wlr`", inline=False)
-    em.add_field(name="!dev", value="Check out the bot creator and read Mew's source code!", inline=False)
-    return em
-
-
-def admin_help():
-    desc = "Here are some of the admin's commands."
-    em = discord.Embed(title="ADMIN DASHBOARD", description=desc, color=0xA0A1B0)
-    em.set_thumbnail(url="https://cdn.discordapp.com/attachments/402334732974686208/1079251418340409465/3t0f5yfuwaka1.jpg")
-    em.add_field(name="!save", value="Save the database.")
-    em.add_field(name="\"]\", \"die\", \"kill\"", value="Save and shutdown.")
-    em.add_field(name="!spawn [name]", value="Force a wild Pokémon to spawn (optionally a specific one).")
-    em.add_field(name="!makpkmn <dex # or name> [nickname] [level] [shiny]", value="Give yourself a Pokémon.")
-    em.add_field(name="!givebp @user <amount>", value="Give (or take) BP.")
-    em.add_field(name="!giveitem @user <item> [qty]", value="Give items.")
+    em.add_field(name="🛒 Shop", value="`/shop` · `/buy` · `/bag`", inline=False)
+    em.add_field(name="🏆 More", value="`/leaderboard` · `/roll` · `/egg` · `/dev`", inline=False)
+    em.add_field(name="🛠️ Admins", value="`/setup` server dashboard · `/admin spawn`", inline=False)
     return em
 
 
@@ -199,17 +182,17 @@ def profile(user):
         mon = roster_map.get(mon_id)
         if mon:
             party_lines.append(f"{idx}. {mon.display()}")
-    party_text = "\n".join(party_lines) if party_lines else "Set your party with `!party add <number>`."
+    party_text = "\n".join(party_lines) if party_lines else "Set your party with `/party add`."
     em.add_field(name="Party", value=party_text, inline=False)
 
     pkcount = len(roster_map)
     collection_text = "\n".join(collection) if collection else "None yet."
     if pkcount > 10:
-        collection_text += f"\n…and {pkcount - 10} more (`!box`)"
+        collection_text += f"\n…and {pkcount - 10} more (`/box`)"
     em.add_field(name=f"Caught Pokémon: {pkcount}" + (f" (✨ {shinies})" if shinies else ""), value=collection_text, inline=False)
 
     balls = " · ".join(f"{BALL_EMOJI.get(k, '')} {economy.user_item_count(user.id, k)}" for k in ("pokeball", "greatball", "ultraball"))
-    em.add_field(name="Poké Balls", value=balls + "\nSee everything with `!bag`.", inline=False)
+    em.add_field(name="Poké Balls", value=balls + "\nSee everything with `/bag`.", inline=False)
     return em
 
 
@@ -219,7 +202,7 @@ def bag(user):
     title = getattr(user, "display_name", None) or getattr(user, "name", "Trainer")
     em = discord.Embed(title=f"{title}'s Bag", color=0xC08A3E, description=f":coin: {udic.get('bp', 0)} BP")
     if not items:
-        em.add_field(name="Empty", value="Buy something with `!shop`!")
+        em.add_field(name="Empty", value="Buy something with `/shop`!")
         return em
     by_cat = {}
     for key, qty in items.items():
@@ -233,7 +216,7 @@ def bag(user):
 
 def party(user, party_members: Sequence[classes.Individual], roster_members: Sequence[classes.Individual], note: str = ""):
     title = getattr(user, "display_name", None) or getattr(user, "name", "Trainer")
-    description = note or "Use `!party add <number>` to add Pokémon from your collection."
+    description = note or "Use `/party add` to add Pokémon from your collection."
     em = discord.Embed(title=f"{title}'s Party", description=description, color=0x5B6EE1)
 
     if getattr(user, "display_avatar", None):
@@ -245,14 +228,14 @@ def party(user, party_members: Sequence[classes.Individual], roster_members: Seq
             lines.append(f"{idx}. {mon.display()} — {dex.type_badge(mon.types)}")
         em.add_field(name="Active Party", value="\n".join(lines), inline=False)
     else:
-        em.add_field(name="Active Party", value="No Pokémon selected. Try `!party add 1`.", inline=False)
+        em.add_field(name="Active Party", value="No Pokémon selected. Try `/party add`.", inline=False)
 
     if roster_members:
         lines = []
         for idx, mon in enumerate(roster_members, start=1):
             lines.append(f"{idx}. {mon.display()}")
             if idx == 20:
-                lines.append(f"… see `!box` for all {len(roster_members)}")
+                lines.append(f"… see `/box` for all {len(roster_members)}")
                 break
         em.add_field(name="Collection", value="\n".join(lines), inline=False)
     else:
@@ -271,7 +254,7 @@ def box(user, roster: Sequence[classes.Individual], page: int = 1, per_page: int
     for idx, mon in enumerate(roster[start:start + per_page], start=start + 1):
         lines.append(f"`{idx:>3}` {mon.display()} · {mon.nature} · IVs {mon.iv_percent():.0f}%")
     em.description = "\n".join(lines) if lines else "No Pokémon yet. Catch some wild ones!"
-    em.set_footer(text=f"Page {page}/{pages} · {len(roster)} Pokémon · `!box <page>` · `!summary <#>`")
+    em.set_footer(text=f"Page {page}/{pages} · {len(roster)} Pokémon · `/box page:` · `/summary`")
     return em
 
 
@@ -344,7 +327,7 @@ def pokedex(pokemon_id, shiny: bool = False, viewer_id: Optional[int] = None):
     """A full Pokédex entry. Accepts a dex number, name, or Species."""
     species = pokemon_id if isinstance(pokemon_id, classes.Species) else classes.Species.load_index(pokemon_id)
     if species is None:
-        return discord.Embed(title="Pokémon not found", description="Try `!dex 25` or `!dex pikachu`.", color=0xE12005)
+        return discord.Embed(title="Pokémon not found", description="Try `/dex pokemon: pikachu`.", color=0xE12005)
     d = species.data
     title = f"#{species.pokedex_number:04d} {species.name}" + (" ✨" if shiny else "")
     desc_lines = [f"*The {species.genus}*" if species.genus else ""]
@@ -419,7 +402,7 @@ def dex_progress(user):
         c = len([n for n in caught if lo <= n <= hi])
         s = len([n for n in seen if lo <= n <= hi])
         em.add_field(name=f"Gen {gen}", value=f"{_bar(c, total, 8)}\n✅ {c} · 👁 {s} / {total}")
-    em.set_footer(text="`!dex <name>` for an entry · `!dex missing <gen>` to see what you still need")
+    em.set_footer(text="/dex pokemon: for an entry · /dexmissing to see what you still need")
     return em
 
 
@@ -500,7 +483,7 @@ def pokemon_summary(pokemon_instance: classes.Individual):
     em.add_field(name="Stats", value="```" + "\n".join(rows) + "```", inline=False)
     judge = " · ".join(f"{SHORT_LABELS[classes.SD_KEY[k]].strip()} {_iv_judge(mon.ivs[k])}" for k in STAT_ORDER)
     em.add_field(name=f"IVs: {mon.iv_total()}/186 ({mon.iv_percent():.1f}%)", value=judge, inline=False)
-    em.add_field(name=f"EVs: {mon.total_evs()}/510", value="Gain EVs by defeating Pokémon or with `!train`.", inline=False)
+    em.add_field(name=f"EVs: {mon.total_evs()}/510", value="Gain EVs by defeating Pokémon or with `/train`.", inline=False)
 
     move_lines = []
     for move in mon.get_move_objects():
@@ -525,11 +508,11 @@ def movepool(mon: classes.Individual, index: int):
             continue
         entry = f"`{'Evo' if lvl == 0 else f'Lv{lvl}':>5}` {move['name']}"
         (now if lvl <= mon.level else later).append(entry)
-    em.add_field(name="Level-up (free with `!learn`)", value=_trim("\n".join(dict.fromkeys(now)) or "—"), inline=True)
+    em.add_field(name="Level-up (free with /learn)", value=_trim("\n".join(dict.fromkeys(now)) or "—"), inline=True)
     em.add_field(name="Learns later", value=_trim("\n".join(later[:20]) or "—"), inline=True)
     other = [dex.get_move(m)["name"] for m in ls.get("other", []) if dex.get_move(m)]
     em.add_field(name=f"TM / Tutor / Egg moves ({len(other)}) — 50 BP each", value=_trim(", ".join(other) or "—"), inline=False)
-    em.set_footer(text=f"`!learn {index} <move> [slot]` to teach a move")
+    em.set_footer(text="/learn to teach a move")
     return em
 
 
@@ -586,9 +569,9 @@ def shop(category: Optional[str] = None):
     CATEGORY_NAMES, items_in_category = economy.CATEGORY_NAMES, economy.items_in_category
 
     categories = [category] if category else ["ball", "medicine"]
-    desc = "Buy with `!buy <item> [qty]`, e.g. `!buy ultra ball 3`."
+    desc = "Buy with `/buy item: quantity:`."
     if not category:
-        desc += "\nEvolution stones & items: `!shop evolution`"
+        desc += "\nEvolution stones & items: `/shop category: Evolution items`"
     em = discord.Embed(title="POKÉMART", description=desc, color=0xA0A1B0)
     em.set_thumbnail(url="https://i.pinimg.com/originals/05/51/f5/0551f506725ac1deeaa85d46f8b9a5fd.jpg")
     for cat in categories:
@@ -625,8 +608,8 @@ def wild_encounter(pkmn):
     title = f"WILD {status}ENCOUNTER"
     desc = (
         f"**A wild {pkmn.species.name} {pkmn.gender_symbol()} appeared!**\nLevel {pkmn.level} · {dex.type_badge(pkmn.types)}\n\n"
-        "⚔ to battle it (weaken it, then throw balls from the 🎒)\n"
-        "or throw a ball right away with the ball reactions."
+        "Press **Battle** to weaken it first (then throw balls from your Bag),\n"
+        "or throw a ball right away!"
     )
     em = discord.Embed(title=title, description=desc, color=0xFFD700 if pkmn.shiny else _type_color(pkmn.types))
     em.set_image(url=pkmn.species.naive_image(pkmn.shiny))

@@ -8,3 +8,4 @@ token
 bujo.txt
 fiverr readme.txtnode_modules/
 package-lock.json
+data/guilds/*.json

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import classes
@@ -311,105 +312,125 @@ def save_battle_party(uid: int, individuals) -> None:
     USERS.save_item(uid)
 
 
-def _parse_index(token: str) -> Optional[int]:
-    try:
-        return int(token)
-    except (TypeError, ValueError):
-        return None
+@dataclass
+class Reply:
+    """What a command wants to send back. Slash commands turn this into an interaction response."""
+    content: Optional[str] = None
+    embed: Optional[object] = None
+    ok: bool = True
+    ephemeral: bool = False
 
 
-async def nickname_command(message, args: Sequence[str]):
-    uid = message.author.id
-    if not args or _parse_index(args[0]) is None:
-        await message.reply("Use `!nick <collection number> <name>` (or no name to clear it).")
-        return
-    pos, mon = get_collection_mon(uid, int(args[0]))
+def error(text: str) -> Reply:
+    return Reply(text, ok=False, ephemeral=True)
+
+
+def collection_choices(uid: int, current: str = "", limit: int = 25) -> List[Tuple[str, int]]:
+    """(label, 1-based index) pairs for autocomplete over a user's collection."""
+    if uid not in USERS:
+        return []
+    current = current.lower().strip()
+    out = []
+    for idx, data in enumerate(ensure_user_record(uid).get("pokemon", []), start=1):
+        mon = classes.Individual.from_dict(data)
+        if not mon:
+            continue
+        label = f"{idx}. {mon.display()}"
+        if not current or current in label.lower():
+            out.append((label[:100], idx))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _find(uid: int, index: int):
+    pos, mon = get_collection_mon(uid, index)
     if mon is None:
-        await message.reply("I couldn't find that Pokémon in your collection.")
-        return
-    original = message.content.split(maxsplit=2)
-    name = original[2].strip()[:20] if len(original) > 2 else ""
+        return None, None, error("I couldn't find that Pokémon in your collection. Check `/box`.")
+    return pos, mon, None
+
+
+def set_nickname(uid: int, index: int, name: Optional[str]) -> Reply:
+    pos, mon, err = _find(uid, index)
+    if err:
+        return err
+    name = (name or "").strip()[:20]
     mon.nickname = name or None
     save_collection_mon(uid, pos, mon)
-    await message.reply(f"Your {mon.species.name} is now known as **{mon.get_name()}**!")
+    if not name:
+        return Reply(f"Your {mon.species.name} no longer has a nickname.")
+    return Reply(f"Your {mon.species.name} is now known as **{mon.get_name()}**!")
 
 
-async def release_command(message, args: Sequence[str]):
-    uid = message.author.id
-    if not args or _parse_index(args[0]) is None:
-        await message.reply("Use `!release <collection number> confirm`. This can't be undone!")
-        return
-    pos, mon = get_collection_mon(uid, int(args[0]))
-    if mon is None:
-        await message.reply("I couldn't find that Pokémon in your collection.")
-        return
-    if len(args) < 2 or args[1].lower() != "confirm":
-        await message.reply(f"Are you sure you want to release **{mon.display()}**? Type `!release {args[0]} confirm`.")
-        return
+def release(uid: int, index: int, confirm: bool) -> Reply:
+    pos, mon, err = _find(uid, index)
+    if err:
+        return err
+    if not confirm:
+        return Reply(f"Are you sure you want to release **{mon.display()}**? Run the command again with `confirm: True`.",
+                     ephemeral=True, ok=False)
     user = ensure_user_record(uid)
     user["pokemon"].pop(pos)
     user["party"] = [pid for pid in user["party"] if pid != mon.instance_id]
     USERS[uid] = user
     USERS.save_item(uid)
-    await message.reply(f"{mon.get_name()} was released. Bye-bye, {mon.get_name()}!")
+    return Reply(f"{mon.get_name()} was released. Bye-bye, {mon.get_name()}!")
 
 
 LEARN_COST_OTHER = 50
 
 
-async def learn_command(message, args: Sequence[str]):
-    """!learn <collection #> <move name> [slot 1-4]"""
-    uid = message.author.id
-    if len(args) < 2 or _parse_index(args[0]) is None:
-        await message.reply(
-            "Use `!learn <collection number> <move> [slot]`. Level-up moves up to the Pokémon's level are free; "
-            f"TM/tutor/egg moves cost {LEARN_COST_OTHER} BP. See `!moves <number>` for options."
-        )
-        return
-    pos, mon = get_collection_mon(uid, int(args[0]))
+def learnable_move_choices(uid: int, index: Optional[int], current: str = "", limit: int = 25) -> List[Tuple[str, str]]:
+    """Autocomplete for /learn: moves the chosen Pokémon can learn right now."""
+    current = dex.to_id(current)
+    mon = get_collection_mon(uid, index)[1] if index else None
     if mon is None:
-        await message.reply("I couldn't find that Pokémon in your collection.")
-        return
-    slot = None
-    move_tokens = list(args[1:])
-    if len(move_tokens) > 1 and move_tokens[-1].isdigit():
-        slot = int(move_tokens.pop())
-    move, suggestions = dex.search_move(" ".join(move_tokens))
+        ids = [m for m in dex.moves_data() if current in m]
+        return [(dex.get_move(m)["name"], m) for m in ids[:limit]]
+    ls = mon.species.learnset()
+    out = []
+    for lvl, mv in ls.get("levelup", []):
+        if lvl <= mon.level and mv not in mon.moves and current in mv and dex.get_move(mv):
+            out.append((f"{dex.get_move(mv)['name']} (level-up, free)", mv))
+    for mv in ls.get("other", []):
+        if mv not in mon.moves and current in mv and dex.get_move(mv):
+            out.append((f"{dex.get_move(mv)['name']} (TM/tutor, {LEARN_COST_OTHER} BP)", mv))
+    return list(dict.fromkeys(out))[:limit]
+
+
+def learn_move(uid: int, index: int, move_name: str, slot: Optional[int] = None) -> Reply:
+    pos, mon, err = _find(uid, index)
+    if err:
+        return err
+    move, suggestions = dex.search_move(move_name)
     if not move:
         hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
-        await message.reply(f"I don't know that move.{hint}")
-        return
+        return error(f"I don't know that move.{hint}")
     move_id = move["id"]
     if move_id in mon.moves:
-        await message.reply(f"{mon.get_name()} already knows {move['name']}!")
-        return
+        return error(f"{mon.get_name()} already knows {move['name']}!")
     ls = mon.species.learnset()
     levelup = {mv: lvl for lvl, mv in reversed(ls.get("levelup", []))}
     cost = 0
     if move_id in levelup:
         if levelup[move_id] > mon.level:
-            await message.reply(f"{mon.get_name()} learns {move['name']} at Lv{levelup[move_id]}.")
-            return
+            return error(f"{mon.get_name()} learns {move['name']} at Lv{levelup[move_id]}.")
     elif move_id in ls.get("other", []):
         cost = LEARN_COST_OTHER
     else:
-        await message.reply(f"{mon.species.name} can't learn {move['name']}.")
-        return
+        return error(f"{mon.species.name} can't learn {move['name']}.")
     if len(mon.moves) >= 4 and slot is None:
-        await message.reply(
+        return error(
             f"{mon.get_name()} already knows 4 moves: {', '.join(mon.get_move_names())}. "
-            f"Add the slot to forget, e.g. `!learn {args[0]} {move['name'].lower()} 2`."
+            "Pick which slot (1-4) to forget with the `forget_slot` option."
         )
-        return
     user = ensure_user_record(uid)
     if cost and user.get("bp", 0) < cost:
-        await message.reply(f"Teaching {move['name']} costs {cost} BP. You have {user.get('bp', 0)}.")
-        return
+        return error(f"Teaching {move['name']} costs {cost} BP. You have {user.get('bp', 0)}.")
     forgotten = ""
     if len(mon.moves) >= 4:
         if not 1 <= slot <= 4:
-            await message.reply("Pick a move slot between 1 and 4.")
-            return
+            return error("Pick a move slot between 1 and 4.")
         forgotten = dex.get_move(mon.moves[slot - 1])["name"]
         mon.moves[slot - 1] = move_id
     else:
@@ -421,74 +442,61 @@ async def learn_command(message, args: Sequence[str]):
     text += f"{mon.get_name()} learned **{move['name']}**!"
     if cost:
         text += f" (-{cost} BP)"
-    await message.reply(text)
+    return Reply(text)
 
 
-async def evolve_command(message, args: Sequence[str]):
-    """!evolve <collection #> [item or target species]"""
-    uid = message.author.id
-    if not args or _parse_index(args[0]) is None:
-        await message.reply("Use `!evolve <collection number> [item or target]`, e.g. `!evolve 3 fire stone`.")
-        return
-    pos, mon = get_collection_mon(uid, int(args[0]))
-    if mon is None:
-        await message.reply("I couldn't find that Pokémon in your collection.")
-        return
-    extra = " ".join(args[1:]).strip()
-    item_key = dex.to_id(extra) if extra else None
+def evolve(uid: int, index: int, item: Optional[str] = None, target: Optional[str] = None) -> Reply:
+    pos, mon, err = _find(uid, index)
+    if err:
+        return err
+    item_key, _ = economy.resolve_item(item) if item else (None, [])
     owned_item = item_key if item_key and economy.user_item_count(uid, item_key) > 0 else None
     options = mon.evolution_options(owned_item)
     if not options:
-        await message.reply(f"{mon.species.name} doesn't evolve.")
-        return
-    target_species = classes.Species.load_index(extra) if extra and not owned_item else None
+        return error(f"{mon.species.name} doesn't evolve.")
+    target_species = classes.Species.load_index(target) if target else None
     ready = [(t, m) for t, m, ok in options if ok]
     if target_species:
         ready = [(t, m) for t, m in ready if t == target_species]
     if not ready:
         lines = [f"• **{t.name}** — {m}" for t, m, _ in options]
-        tip = ""
-        if item_key and not owned_item:
-            tip = f"\nYou don't have a {extra}. Check the `!shop`."
-        await message.reply(f"{mon.get_name()} isn't ready to evolve yet. Ways it can evolve:\n" + "\n".join(lines) + tip)
-        return
+        tip = f"\nYou don't have a {item}. Check `/shop`." if item and not owned_item else ""
+        return error(f"{mon.get_name()} isn't ready to evolve yet. Ways it can evolve:\n" + "\n".join(lines) + tip)
     if len(ready) > 1 and not target_species:
         names = ", ".join(t.name for t, _ in ready)
-        await message.reply(f"{mon.get_name()} can evolve into: {names}. Add the name, e.g. `!evolve {args[0]} {ready[0][0].name.lower()}`.")
-        return
-    target, method = ready[0]
-    if owned_item and target.data.get("evoType") in ("useItem", "levelHold", "trade"):
+        return error(f"{mon.get_name()} can evolve into: {names}. Pick one with the `into` option.")
+    target_sp, _ = ready[0]
+    if owned_item and target_sp.data.get("evoType") in ("useItem", "levelHold", "trade"):
         if not economy.user_spend_item(uid, owned_item, 1):
-            await message.reply("You don't have that item anymore!")
-            return
+            return error("You don't have that item anymore!")
     old_name = mon.species.name
-    mon.evolve(target)
+    mon.evolve(target_sp)
     events = {"moves": []}
     mon._learn_level_moves(0, 0, events, evolved=True)
     save_collection_mon(uid, pos, mon)
-    mark_caught_species(uid, target)
-    extra_text = ("\n" + "\n".join(f"{mon.get_name()} {e}" for e in events["moves"])) if events["moves"] else ""
-    await message.reply(f"What? {old_name} is evolving!\nCongratulations! Your {old_name} evolved into **{target.name}**!{extra_text}",
-                        embed=embeds.pokemon_summary(mon))
+    mark_caught_species(uid, target_sp)
+    extra = ("\n" + "\n".join(f"{mon.get_name()} {e}" for e in events["moves"])) if events["moves"] else ""
+    return Reply(f"What? {old_name} is evolving!\nCongratulations! Your {old_name} evolved into **{target_sp.name}**!{extra}",
+                 embed=embeds.pokemon_summary(mon))
 
 
-async def moves_command(message, args: Sequence[str]):
-    uid = message.author.id
-    if not args or _parse_index(args[0]) is None:
-        await message.reply("Use `!moves <collection number>` to see what a Pokémon knows and can learn.")
-        return
-    _, mon = get_collection_mon(uid, int(args[0]))
-    if mon is None:
-        await message.reply("I couldn't find that Pokémon in your collection.")
-        return
-    await message.reply(embed=embeds.movepool(mon, int(args[0])))
+def moves_view(uid: int, index: int) -> Reply:
+    _, mon, err = _find(uid, index)
+    if err:
+        return err
+    return Reply(embed=embeds.movepool(mon, index))
 
 
-async def box_command(message, args: Sequence[str]):
-    uid = message.author.id
-    page = _parse_index(args[0]) if args else 1
-    roster = [mon for _, mon in roster_with_ids(uid)]
-    await message.reply(embed=embeds.box(message.author, roster, page or 1))
+def summary(uid: int, index: int) -> Reply:
+    _, mon, err = _find(uid, index)
+    if err:
+        return err
+    return Reply(embed=embeds.pokemon_summary(mon))
+
+
+def box(member, page: int = 1) -> Reply:
+    roster = [mon for _, mon in roster_with_ids(member.id)]
+    return Reply(embed=embeds.box(member, roster, page or 1))
 
 
 def _resolve_stat_key(token: str) -> Optional[str]:
@@ -581,105 +589,44 @@ def record_battle(uid: int, outcome: str, context: Dict) -> None:
     USERS.save_item(uid)
 
 
-async def train_command(message, args: Sequence[str]):
-    uid = message.author.id
-    if uid not in USERS:
-        new_user(message.author)
-    ensure_user_record(uid)
-    update_display_name(message.author)
-
-    if len(args) < 2:
-        await message.reply(
-            "Use `!train <party slot> <stat> [sessions]`, for example `!train 1 attack 3`."
-        )
-        return
-
-    try:
-        slot = int(args[0])
-    except ValueError:
-        await message.reply("I couldn't understand that party slot number.")
-        return
-
-    stat_key = _resolve_stat_key(args[1])
+def train(uid: int, slot: int, stat_key: str, sessions: int = 1) -> Reply:
+    if stat_key not in STAT_DISPLAY:
+        stat_key = _resolve_stat_key(stat_key)
     if not stat_key:
-        await message.reply(
-            "I couldn't tell which stat you meant. Try HP, Attack, Defense, SpAtk, SpDef, or Speed."
-        )
-        return
-
-    sessions = 1
-    if len(args) >= 3:
-        try:
-            sessions = max(1, int(args[2]))
-        except ValueError:
-            await message.reply("I couldn't understand how many training sessions to run.")
-            return
-        sessions = min(sessions, 63)
-
-    success, response, mon = train_pokemon(uid, slot, stat_key, sessions)
+        return error("I couldn't tell which stat you meant. Try HP, Attack, Defense, SpAtk, SpDef, or Speed.")
+    success, response, mon = train_pokemon(uid, slot, stat_key, max(1, min(63, sessions)))
     if not success:
-        await message.reply(response)
-        return
-
-    embed = embeds.pokemon_summary(mon)
-    await message.reply(response, embed=embed)
+        return error(response)
+    return Reply(response, embed=embeds.pokemon_summary(mon))
 
 
-async def party_command(message, args: Sequence[str]):
-    uid = message.author.id
-    if uid not in USERS:
-        new_user(message.author)
-    ensure_user_record(uid)
-    update_display_name(message.author)
-
+def party_action(member, action: str = "view", a: Optional[int] = None, b: Optional[int] = None) -> Reply:
+    uid = member.id
     response = ""
-    if not args:
-        response = "Use `!party add <number>` to move a Pokémon from your collection into your party."
-    else:
-        action = args[0].lower()
-        if action == "add" and len(args) >= 2:
-            try:
-                index = int(args[1])
-            except ValueError:
-                response = "I couldn't understand that collection number."
-            else:
-                _, response = add_to_party(uid, index)
-        elif action in {"remove", "rm", "drop"} and len(args) >= 2:
-            try:
-                slot = int(args[1])
-            except ValueError:
-                response = "I couldn't understand that party slot."
-            else:
-                _, response = remove_from_party(uid, slot)
-        elif action == "swap" and len(args) >= 3:
-            try:
-                slot_a = int(args[1])
-                slot_b = int(args[2])
-            except ValueError:
-                response = "I couldn't understand one of those party slots."
-            else:
-                _, response = swap_party_members(uid, slot_a, slot_b)
-        elif action in {"auto", "fill"}:
-            _, response = auto_fill_party(uid)
-        else:
-            response = "Try `!party`, `!party add 3`, `!party remove 1`, `!party swap 1 3`, or `!party auto`."
-
+    ok = True
+    if action == "add":
+        ok, response = add_to_party(uid, a or 0)
+    elif action == "remove":
+        ok, response = remove_from_party(uid, a or 0)
+    elif action == "swap":
+        ok, response = swap_party_members(uid, a or 0, b or 0)
+    elif action == "auto":
+        ok, response = auto_fill_party(uid)
+    if not ok:
+        return error(response)
     party_members = get_party_members(uid)
     roster_members = [mon for _, mon in roster_with_ids(uid)]
-    embed = embeds.party(message.author, party_members, roster_members, note=response)
-    await message.reply(embed=embed)
+    return Reply(embed=embeds.party(member, party_members, roster_members, note=response))
 
 
-async def profile(message):
-    """Show a profile, making a new user if needed."""
-    new = False
-    if message.author.id not in USERS:
-        new_user(message.author)
-        new = True
-    ensure_user_record(message.author.id)
-    update_display_name(message.author)
-    tosay = "Welcome to the community!" if new else ""
-    await message.reply(tosay, embed=embeds.profile(message.author))
+def register(member) -> bool:
+    """Make sure a Discord member has a profile. Returns True if they're new."""
+    new = member.id not in USERS
+    if new:
+        new_user(member)
+    ensure_user_record(member.id)
+    update_display_name(member)
+    return new
 
 
 def new_user(user) -> None:

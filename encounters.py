@@ -1,28 +1,23 @@
 import random
+from typing import Optional
 
-from discobot_modules.emoji_actions import Emoji_Action as ea
-from discobot_modules.emoji_actions import action_button_list
-from discobot_modules.emoji_actions import ea_response as er
+import discord
 
-from db import USERS
 from db import ITEMS
 
 import battle
 import battle_engine
 import classes
-import embeds
 import economy
+import embeds
+import guild_config
 import users
 
 """
 This module handles the behavior of the wild encounter system.
 """
 
-BALL_REACTIONS = (
-    ("<:poke:1092956340349046844>", "pokeball"),
-    ("<:great:1092956339166248961>", "greatball"),
-    ("<:ultra:1092956341670252624>", "ultraball"),
-)
+FLEE_AFTER = 10 * 60  # seconds before an untouched wild Pokémon runs away
 
 
 async def roll_possible_encounter(channel, probability):
@@ -30,70 +25,107 @@ async def roll_possible_encounter(channel, probability):
         await new_encounter(channel)
 
 
-async def new_encounter(channel, mon: classes.Individual = None):
-    mon = mon or classes.random_encounter()
-    em = embeds.wild_encounter(mon)
-    encounter_message = await channel.send(embed=em)
-    state = {"done": False}
+def pick_spawn_channel(guild: discord.Guild, fallback):
+    """A random configured spawn channel, or the fallback if none are set up."""
+    if guild is None:
+        return fallback
+    config = guild_config.get(guild.id)
+    channels = [guild.get_channel(cid) for cid in config.get("spawn_channels", [])]
+    channels = [c for c in channels if c is not None]
+    return random.choice(channels) if channels else fallback
 
-    async def _check_user(reactor):
-        if reactor.id not in USERS:
-            await encounter_message.channel.send(f"{reactor.mention}, you need to ping the bot to set up first!")
+
+class EncounterView(discord.ui.View):
+    def __init__(self, mon: classes.Individual):
+        super().__init__(timeout=FLEE_AFTER)
+        self.mon = mon
+        self.done = False
+        self.message: Optional[discord.Message] = None
+
+    async def _ready(self, interaction: discord.Interaction) -> bool:
+        if self.done:
+            await interaction.response.send_message("This Pokémon is gone!", ephemeral=True)
             return False
-        users.ensure_user_record(reactor.id)
-        users.update_display_name(reactor)
-        users.mark_seen(reactor.id, [mon.species])
+        users.register(interaction.user)
+        users.mark_seen(interaction.user.id, [self.mon.species])
         return True
 
-    async def fight(args):
-        reactor = args[1]
-        if state["done"] or not await _check_user(reactor):
-            return er(complete_action=False)
-        if battle.user_in_battle(reactor.id):
-            await encounter_message.channel.send(f"{reactor.mention}, finish your current battle first (or `!forfeit`).")
-            return er(complete_action=False)
-        party_members = users.get_party_members(reactor.id)
-        if not party_members:
-            await encounter_message.channel.send(f"{reactor.mention}, set up a party first with `!party add <number>`!")
-            return er(complete_action=False)
-        state["done"] = True
-        await battle.start_wild_battle(
-            encounter_message.channel,
-            reactor.id,
-            getattr(reactor, "display_name", reactor.name),
-            party_members,
-            mon,
-        )
-        await encounter_message.delete()
-        return er(remove_dis_post=True, remove_reaction=False)
+    @discord.ui.button(label="Battle", emoji="⚔️", style=discord.ButtonStyle.danger)
+    async def fight(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._ready(interaction):
+            return
+        uid = interaction.user.id
+        if battle.user_in_battle(uid):
+            await interaction.response.send_message("Finish your current battle first (or `/forfeit`).", ephemeral=True)
+            return
+        party = users.get_party_members(uid)
+        if not party:
+            await interaction.response.send_message("Set up a party first with `/party add`!", ephemeral=True)
+            return
+        self.done = True
+        self.stop()
+        await interaction.response.edit_message(
+            content=f"{interaction.user.mention} challenged the wild {self.mon.species.name}!", view=None)
+        await battle.start_wild_battle(interaction.channel, uid, interaction.user.display_name, party, self.mon)
 
-    async def catch(args, ball="pokeball"):
-        reactor = args[1]
-        if state["done"] or not await _check_user(reactor):
-            return er(complete_action=False)
+    async def _throw(self, interaction: discord.Interaction, ball: str):
+        if not await self._ready(interaction):
+            return
+        uid = interaction.user.id
         ballname = ITEMS[ball]["name"]
-        if not economy.user_spend_item(reactor.id, ball):
-            await encounter_message.channel.send(f"{reactor.mention}, you don't have any {ballname}s! Buy some with `!buy {ball}`.")
-            return er(complete_action=False)
-        max_hp = mon.max_hp()
-        shakes, caught = battle_engine.catch_attempt(mon.species.catch_rate, max_hp, max_hp, None, float(ITEMS[ball]["catch_rate"]))
+        if not economy.user_spend_item(uid, ball):
+            await interaction.response.send_message(
+                f"You don't have any {ballname}s! Buy some with `/buy`.", ephemeral=True)
+            return
+        max_hp = self.mon.max_hp()
+        shakes, caught = battle_engine.catch_attempt(
+            self.mon.species.catch_rate, max_hp, max_hp, None, float(ITEMS[ball]["catch_rate"]))
         if caught:
-            state["done"] = True
-            users.catch_pokemon(reactor.id, mon, ball)
-            shiny = " ✨" if mon.shiny else ""
-            await encounter_message.channel.send(
-                f"{'...' * 3} Gotcha! Congratulations, {reactor.mention}, you caught **{mon.species.name}**{shiny} "
-                f"(Lv{mon.level}, {mon.nature})! It was registered in your Pokédex."
-            )
-            return er(remove_dis_post=True, clear_reactions=True)
+            self.done = True
+            self.stop()
+            users.catch_pokemon(uid, self.mon, ball)
+            shiny = " ✨" if self.mon.shiny else ""
+            em = embeds.wild_encounter(self.mon)
+            em.title = "CAUGHT!"
+            em.description = (f"**{interaction.user.display_name}** caught **{self.mon.species.name}**{shiny} "
+                              f"(Lv{self.mon.level}, {self.mon.nature}) with {'an' if ballname[0] in 'AEIOU' else 'a'} {ballname}!\n"
+                              "It was registered in their Pokédex.")
+            await interaction.response.edit_message(embed=em, view=None)
+            return
         lines = ["Oh no! It broke free!", "Aww! It appeared to be caught!", "Aargh! Almost had it!", "Gah! It was so close, too!"]
-        await encounter_message.channel.send(
-            f"{reactor.mention} threw a {ballname}! {'...' * shakes} {lines[min(3, shakes)]} "
-            "*(Tip: battle it with ⚔ to lower its HP or inflict a status first.)*"
+        await interaction.response.send_message(
+            f"{interaction.user.mention} threw a {ballname}! {'...' * shakes} {lines[min(3, shakes)]}\n"
+            "*Tip: battle it to lower its HP or give it a status condition first.*"
         )
-        return er(complete_action=False)
 
-    actions = [ea("⚔", "Fight", fight, pass_user=True)]
-    for emoji, key in BALL_REACTIONS:
-        actions.append(ea(emoji, key, (lambda k: (lambda a: catch(a, k)))(key), pass_user=True))
-    await action_button_list(encounter_message, actions)
+    @discord.ui.button(label="Poké Ball", emoji="🔴", style=discord.ButtonStyle.secondary)
+    async def pokeball(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._throw(interaction, "pokeball")
+
+    @discord.ui.button(label="Great Ball", emoji="🔵", style=discord.ButtonStyle.secondary)
+    async def greatball(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._throw(interaction, "greatball")
+
+    @discord.ui.button(label="Ultra Ball", emoji="🟡", style=discord.ButtonStyle.secondary)
+    async def ultraball(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._throw(interaction, "ultraball")
+
+    async def on_timeout(self) -> None:
+        if self.done or not self.message:
+            return
+        self.done = True
+        em = embeds.wild_encounter(self.mon)
+        em.title = "IT GOT AWAY"
+        em.description = f"The wild {self.mon.species.name} fled…"
+        try:
+            await self.message.edit(embed=em, view=None)
+        except discord.HTTPException:
+            pass
+
+
+async def new_encounter(channel, mon: classes.Individual = None) -> discord.Message:
+    mon = mon or classes.random_encounter()
+    view = EncounterView(mon)
+    message = await channel.send(embed=embeds.wild_encounter(mon), view=view)
+    view.message = message
+    return message
