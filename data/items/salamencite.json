@@ -1,0 +1,8 @@
+{
+  "name": "Salamencite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Salamence: lets it Mega Evolve into Mega Salamence once per battle.",
+  "mega_species": "salamencemega",
+  "mega_base": "Salamence"
+}

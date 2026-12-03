@@ -41,6 +41,7 @@ def fresh_state(tmp_path, monkeypatch):
     db.reset_connection(str(tmp_path / "test.db"))
     battle.ACTIVE_SESSIONS.clear()
     battle.USER_SESSIONS.clear()
+    battle._SPRITE_MISSES.clear()
     encounters.LIVE.clear()
     encounters._last_spawn.clear()
     persist._TRACKED.clear()

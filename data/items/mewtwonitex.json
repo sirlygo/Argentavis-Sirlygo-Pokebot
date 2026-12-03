@@ -1,0 +1,8 @@
+{
+  "name": "Mewtwonite X",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Mewtwo: lets it Mega Evolve into Mega Mewtwo X once per battle.",
+  "mega_species": "mewtwomegax",
+  "mega_base": "Mewtwo"
+}

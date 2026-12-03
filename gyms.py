@@ -79,20 +79,20 @@ GYMS: Tuple[Leader, ...] = (
            "Deep roots, strong branches. Show me yours.",
            "You've grown tall. Take the Canopy Badge."),
     Leader("kaito", "Kaito", "Gym Leader", "Fighting", "Iron Fist Badge", "🥊",
-           (("hawlucha", 41, None), ("lucario", 42, "lifeorb"), ("machamp", 43, None),
+           (("hawlucha", 41, None), ("lucario", 42, "lucarionite"), ("machamp", 43, None),
             ("conkeldurr", 44, "sitrusberry")),
            450, (("ultraball", 5), ("blackbelt", 1)),
            "No tricks, no excuses. Just strength!",
            "A fair fight, and you won it. The Iron Fist Badge!"),
     Leader("morrow", "Morrow", "Gym Leader", "Ghost", "Lantern Badge", "🏮",
            (("banette", 46, None), ("mismagius", 47, "focussash"), ("chandelure", 48, None),
-            ("dusknoir", 49, "leftovers"), ("gengar", 50, "sitrusberry")),
+            ("dusknoir", 49, "leftovers"), ("gengar", 50, "gengarite")),
            510, (("ultraball", 5), ("spelltag", 1)),
            "Keep your lantern lit... the dark here bites.",
            "You found your way out. The Lantern Badge is yours."),
     Leader("seren", "Seren", "Gym Leader", "Dragon", "Wyrm Badge", "🐉",
            (("altaria", 52, None), ("flygon", 53, "choicescarf"), ("kingdra", 54, None),
-            ("haxorus", 55, "lumberry"), ("garchomp", 56, "sitrusberry")),
+            ("haxorus", 55, "lumberry"), ("garchomp", 56, "garchompite")),
            600, (("ultraball", 10), ("dragonfang", 1), ("lifeorb", 1)),
            "Only those with a dragon's heart pass this gym.",
            "Your heart roars like a dragon's. Take the Wyrm Badge. The League awaits!"),
@@ -100,32 +100,32 @@ GYMS: Tuple[Leader, ...] = (
 
 LEAGUE: Tuple[Leader, ...] = (
     Leader("isolde", "Isolde", "Elite Four", "Ice", "", "❄️",
-           (("glalie", 59, None), ("walrein", 59, "leftovers"), ("froslass", 60, "focussash"),
+           (("glalie", 59, "glalitite"), ("walrein", 59, "leftovers"), ("froslass", 60, "focussash"),
             ("weavile", 61, "choiceband"), ("mamoswine", 62, "sitrusberry")),
            350, (("nevermeltice", 1),),
            "Welcome to the League. Your journey freezes here.",
            "Hmph. Warm hands, warmer heart. Go on."),
     Leader("brannock", "Brannock", "Elite Four", "Steel", "", "⚙️",
            (("skarmory", 61, "rockyhelmet"), ("bronzong", 61, "leftovers"), ("magnezone", 62, "choicespecs"),
-            ("scizor", 63, "lifeorb"), ("metagross", 64, "sitrusberry")),
+            ("scizor", 63, "lifeorb"), ("metagross", 64, "metagrossite")),
            375, (("metalcoat", 1),),
            "Steel doesn't bend. Neither do I.",
            "You bent it anyway. Impressive."),
     Leader("nyx", "Nyx", "Elite Four", "Dark", "", "🌑",
            (("honchkrow", 63, None), ("krookodile", 63, "choicescarf"), ("umbreon", 64, "leftovers"),
-            ("kingambit", 65, "lumberry"), ("hydreigon", 66, "lifeorb")),
+            ("kingambit", 65, "lumberry"), ("hydreigon", 66, "darkiniumz")),
            400, (("blackglasses", 1),),
            "Everyone fears the dark. Let's find out why.",
            "You walked through the dark without flinching."),
     Leader("aurelia", "Aurelia", "Elite Four", "Psychic", "", "🔮",
            (("espeon", 65, None), ("alakazam", 66, "focussash"), ("togekiss", 66, "leftovers"),
-            ("hatterene", 67, "lifeorb"), ("gardevoir", 68, "sitrusberry")),
+            ("hatterene", 67, "lifeorb"), ("gardevoir", 68, "gardevoirite")),
            425, (("twistedspoon", 1),),
            "I already know how this ends. Do you?",
            "I didn't see that coming... The Champion is waiting."),
     Leader("caelum", "Caelum", "Champion", "Mixed", "", "👑",
            (("milotic", 68, "leftovers"), ("excadrill", 68, "focussash"), ("volcarona", 69, "lumberry"),
-            ("gyarados", 69, "sitrusberry"), ("dragonite", 70, "lifeorb"), ("tyranitar", 71, "choiceband")),
+            ("gyarados", 69, "sitrusberry"), ("dragonite", 70, "lifeorb"), ("tyranitar", 71, "tyranitarite")),
            1000, (("ultraball", 10), ("leftovers", 1), ("choicescarf", 1)),
            "So you're the trainer everyone's talking about. Show me everything you've got!",
            "Incredible... You're the new Champion! Your team goes into the Hall of Fame."),
@@ -193,6 +193,8 @@ def build_team(leader: Leader) -> List[classes.Individual]:
             evs=evs,
             moveset=classes.competitive_moveset(species, level, rng),
             held_item=item,
+            # Leaders Terastallize into their specialty type (their last Pokémon does it in battle)
+            tera_type=leader.type if leader.type in dex.TYPE_EMOJI else None,
         )
         team.append(mon)
     return team
@@ -243,8 +245,9 @@ async def challenge(interaction: discord.Interaction, choice: Optional[str]) -> 
             "title": f"{leader.emoji} {leader.title} {leader.name}", "intro": f"{leader.name}: \"{leader.intro}\""}
     config = guild_config.get(interaction.guild_id) if interaction.guild_id else {}
     arena = None
-    if interaction.guild is not None and config.get("battle_channel"):
-        arena = interaction.guild.get_channel(config["battle_channel"])
+    if interaction.guild is not None:
+        arena = (interaction.guild.get_channel(config.get("gym_channel") or 0)
+                 or interaction.guild.get_channel(config.get("battle_channel") or 0))
     arena = arena or interaction.channel
     me = battle.BattleParticipant(uid, interaction.user.display_name, party)
     ai = battle.BattleParticipant(None, f"{leader.title} {leader.name}", team)

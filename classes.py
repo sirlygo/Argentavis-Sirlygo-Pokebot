@@ -328,6 +328,7 @@ class Individual:
         caught_at: Optional[float] = None,
         ball: Optional[str] = None,
         held_item: Optional[str] = None,
+        tera_type: Optional[str] = None,
     ):
         if species is None:
             raise ValueError("Individual requires a species")
@@ -347,6 +348,8 @@ class Individual:
         self.caught_at = caught_at
         self.ball = ball
         self.held_item = held_item or None
+        # Tera Type: one of its own types unless changed with a Tera Shard (/teratype).
+        self.tera_type = tera_type if tera_type in dex.TYPE_EMOJI else species.types[0]
         self.moves = self._normalise_moves(moveset)
 
     # Normalisation -------------------------------------------------------
@@ -650,6 +653,7 @@ class Individual:
             caught_at=data.get("caught_at"),
             ball=data.get("ball"),
             held_item=data.get("item") or None,
+            tera_type=data.get("tera"),
         )
 
     def to_dict(self) -> dict:
@@ -661,6 +665,7 @@ class Individual:
             "shiny": self.shiny,
             "uid": self.instance_id,
             "item": self.held_item or "",
+            "tera": self.tera_type,
             "ivs": {key: int(self.ivs[key]) for key in STAT_KEYS},
             "evs": {key: int(self.evs[key]) for key in STAT_KEYS},
             "experience": int(self.experience),

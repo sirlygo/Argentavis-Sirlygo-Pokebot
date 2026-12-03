@@ -1,0 +1,8 @@
+{
+  "name": "Steelixite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Steelix: lets it Mega Evolve into Mega Steelix once per battle.",
+  "mega_species": "steelixmega",
+  "mega_base": "Steelix"
+}

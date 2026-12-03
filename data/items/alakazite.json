@@ -1,0 +1,8 @@
+{
+  "name": "Alakazite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Alakazam: lets it Mega Evolve into Mega Alakazam once per battle.",
+  "mega_species": "alakazammega",
+  "mega_base": "Alakazam"
+}

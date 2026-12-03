@@ -23,7 +23,9 @@ to your test server for instant updates.
 A server admin (Manage Server permission) runs **`/setup`** to open the dashboard:
 
 * **✨ Quick Setup** shows a preview first, then creates a `✦▬▬ ☆ 𝐏𝐎𝐊𝐄𝐌𝐎𝐍 ☆▬▬✦` category with `🌿〢ᴡɪʟᴅ-ᴘᴏᴋᴇᴍᴏɴ`
-  (spawns), `⚔️〢ʙᴀᴛᴛʟᴇ-ᴀʀᴇɴᴀ` (trainer battles) and `🏥〢ᴘᴏᴋᴇᴍᴏɴ-ᴄᴇɴᴛᴇʀ` (with a getting-started guide).
+  (spawns), `⚔️〢ʙᴀᴛᴛʟᴇ-ᴀʀᴇɴᴀ` (trainer battles), `🏥〢ᴘᴏᴋᴇᴍᴏɴ-ᴄᴇɴᴛᴇʀ` (with a getting-started guide),
+  `🏟️〢ᴘᴏᴋᴇᴍᴏɴ-ɢʏᴍ` (gym and Elite Four battles), `🏆〢ʟᴇᴀᴅᴇʀʙᴏᴀʀᴅ` (a live leaderboard only Mew posts in)
+  and `💰〢ᴀᴜᴄᴛɪᴏɴ-ʜᴏᴜꜱᴇ`. Running it again on a server that already has the first three adds the new ones.
   In the preview you can pick an existing category, reuse an existing channel for wild spawns, or edit the names.
 * Dropdowns pick existing **spawn channels** (up to 5) and the **battle channel**.
 * **🧪 Test Spawn** makes a wild Pokémon appear right away and **📘 Post Guide** posts the getting-started guide.
@@ -38,6 +40,7 @@ The dashboard has four pages:
 | Spawns | spawn rate, cooldown between spawns, a role to ping for pseudo-legendary/legendary/mythical spawns, server time zone for day/night |
 | Biomes | give each spawn channel a biome (grassland, forest, water, mountain, cave, city, volcano, tundra, mystic) |
 | Rewards | BP earned per message (0–100), and whether this server shares profiles with other servers or keeps its own |
+| Hubs | gym channel, leaderboard channel (Mew keeps one message there up to date every 10 minutes), auction house channel |
 
 Without setup, Pokémon spawn in whatever channel people chat in.
 
@@ -89,6 +92,16 @@ and run on GitHub Actions for every push.
   Wild Pokémon sometimes hold one. Berries used up in wild and gym battles are gone; PvP battles give them back.
 * **Rarer spawns**: wild Pokémon are rolled by rarity (common → mythical, legendaries about 1 in 200),
   weighted by the channel's biome and by day/night in the server's time zone (more Dark and Ghost types at night).
+* **Battle pictures**: every battle message shows both Pokémon on the field with HP bars, status, Mega and Tera
+  markers. Sprites are downloaded once and kept in `data/sprite_cache/`. Without the Attach Files permission
+  battles carry on as text.
+* **Mega Evolution, Z-Moves and Terastallizing**: once per battle each. Hold the right Mega Stone (49 Mega Stones,
+  plus the Red and Blue Orbs for Primal Groudon and Kyogre), a Z-Crystal for a Z-Move, and every Pokémon has a
+  Tera Type (`/teratype` changes it with a Tera Shard). Turn them on with the buttons in the move menu.
+  Gym leaders and the Elite Four use them too.
+* **Auction house**: `/auction sell` lists a Pokémon or items with a starting bid, an optional Buy Now price and a
+  length (1 hour to 2 days). The lot and every bid are held by Mew, outbid players get their BP back right away, a
+  bid in the last 2 minutes extends the auction, and the seller pays a 5% fee. `/auction list` shows what's up.
 * **Trading**: `/trade @user` opens a trade window. Both sides offer a Pokémon and/or BP and both have to confirm.
   Trade evolutions (Kadabra, Haunter, Onix with a Metal Coat, Karrablast ↔ Shelmet…) happen on arrival.
 * **Daily rewards and quests**: `/daily` gives BP, balls and a berry, more for longer streaks. `/quests` shows three
@@ -117,6 +130,15 @@ python3 tools/build_data.py /tmp/showdown.json
 
 
 ## Changelog
+
+#### 3.1.0
+
+* Battle pictures with both Pokémon, HP bars and markers
+* Mega Evolution, Primal Reversion, Z-Moves and Terastallizing; 49 Mega Stones, 18 Z-Crystals and Tera Shards
+  in the shop; `/teratype`; gym leaders and the Elite Four use them
+* Auction house: `/auction sell`, `/auction list`, bidding, Buy Now
+* Quick Setup also creates gym, leaderboard and auction house channels; new **Hubs** page in `/setup`;
+  a live leaderboard message that updates itself
 
 #### 3.0.0
 

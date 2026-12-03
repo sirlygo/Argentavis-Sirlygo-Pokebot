@@ -1,0 +1,7 @@
+{
+  "name": "Groundium Z",
+  "price": 1500,
+  "category": "zcrystal",
+  "z_type": "Ground",
+  "description": "Held item: once per battle, turns a damaging Ground-type move into a powerful Z-Move."
+}

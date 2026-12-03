@@ -1,0 +1,8 @@
+{
+  "name": "Blue Orb",
+  "price": 3000,
+  "category": "mega",
+  "description": "Held by Kyogre: it undergoes Primal Reversion when it enters battle.",
+  "mega_species": "kyogreprimal",
+  "mega_base": "Kyogre"
+}

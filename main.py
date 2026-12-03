@@ -28,6 +28,7 @@ import discobot_modules.text_coloring as tc
 import db
 import encounters
 import guild_config
+import board
 import persist
 import quests
 import slash_commands  # also loads battle, gyms, ranked and trade, which register their restorers
@@ -44,6 +45,7 @@ class MewBot(discord.Client):
         slash_commands.register(self.tree)
         self.timer_task = None
         self.sweep_task = None
+        self.board_task = None
 
     async def setup_hook(self) -> None:
         db.connection()
@@ -52,6 +54,7 @@ class MewBot(discord.Client):
             print(f"Restored {restored} battle(s), wild Pokémon, challenge(s) and trade(s) from before the restart.")
         self.timer_task = asyncio.create_task(at.iterate_timers())
         self.sweep_task = asyncio.create_task(self._sweep_after_ready())
+        self.board_task = asyncio.create_task(board.update_loop(self))
         dev_guild = os.environ.get("DEV_GUILD")
         if dev_guild and dev_guild.isdigit():
             guild = discord.Object(id=int(dev_guild))

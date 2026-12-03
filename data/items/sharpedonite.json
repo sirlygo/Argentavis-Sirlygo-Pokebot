@@ -1,0 +1,8 @@
+{
+  "name": "Sharpedonite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Sharpedo: lets it Mega Evolve into Mega Sharpedo once per battle.",
+  "mega_species": "sharpedomega",
+  "mega_base": "Sharpedo"
+}

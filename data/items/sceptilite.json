@@ -1,0 +1,8 @@
+{
+  "name": "Sceptilite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Sceptile: lets it Mega Evolve into Mega Sceptile once per battle.",
+  "mega_species": "sceptilemega",
+  "mega_base": "Sceptile"
+}

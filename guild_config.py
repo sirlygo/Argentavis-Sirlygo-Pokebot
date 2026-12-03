@@ -45,7 +45,11 @@ DEFAULTS = {
     "separate_profiles": False,  # True: this server has its own profiles, BP and Pokémon
     "category_id": None,      # category used by Quick Setup
     "created_channels": [],   # channels the bot made (the only ones it will ever delete)
-    "channel_ids": {},        # wild / arena / center channels made by Quick Setup
+    "gym_channel": None,      # where gym and League battles are posted; None = the battle channel
+    "leaderboard_channel": None,  # Mew keeps a live leaderboard message here
+    "leaderboard_message": None,
+    "auction_channel": None,  # where /auction listings are posted; None = where the command was used
+    "channel_ids": {},        # wild / arena / center / gym / leaderboard / auction channels made by Quick Setup
     "names": {},              # custom Quick Setup names; empty = defaults
 }
 

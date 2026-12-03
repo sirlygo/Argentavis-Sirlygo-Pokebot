@@ -1,0 +1,8 @@
+{
+  "name": "Houndoominite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Houndoom: lets it Mega Evolve into Mega Houndoom once per battle.",
+  "mega_species": "houndoommega",
+  "mega_base": "Houndoom"
+}

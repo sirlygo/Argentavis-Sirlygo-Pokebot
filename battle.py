@@ -9,6 +9,11 @@ Battles are saved after every turn (persist.py), so a restart doesn't end
 them: the buttons on the battle message keep working. A battle nobody
 touches for IDLE_TIMEOUT ends on its own.
 
+The battle message shows a picture of the field (battle_render.py). If it
+can't be drawn or Mew can't attach files there, the battle carries on as text.
+The move menu has Mega Evolve / Z-Move / Terastallize toggles when they can
+be used.
+
 Modes:
   wild    - against a wild Pokémon (can catch / run)
   pvp     - between two players
@@ -19,6 +24,8 @@ Modules register FINISH_HOOKS[mode] to add rewards when a battle ends.
 """
 from __future__ import annotations
 
+import asyncio
+import io
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence
@@ -28,6 +35,7 @@ import discord
 from db import ITEMS
 
 import battle_engine as be
+import battle_render
 import classes
 import db
 import dex
@@ -45,6 +53,24 @@ KIND = "battle"
 CHALLENGE_KIND = "challenge"
 PVP_MODES = ("pvp", "ranked")
 LEAGUE_MODES = ("gym", "elite4")
+
+_SPRITE_MISSES: Dict[tuple, float] = {}  # sprites that failed to download recently: skip them for a while
+SPRITE_RETRY = 600
+
+
+async def _battle_sprite(species, shiny: bool) -> Optional[bytes]:
+    import dex_view
+    key = (species.id, shiny)
+    if time.time() - _SPRITE_MISSES.get(key, 0) < SPRITE_RETRY:
+        return None
+    try:
+        data = await asyncio.wait_for(dex_view.sprite(species, shiny), timeout=4)
+    except asyncio.TimeoutError:
+        data = None
+    if data is None:
+        _SPRITE_MISSES[key] = time.time()
+    return data
+
 
 # mode -> function(session) -> extra lines for the results (rewards etc.)
 FINISH_HOOKS: Dict[str, Callable[["BattleSession"], List[str]]] = {}
@@ -175,29 +201,66 @@ class ActionMenu(ScopedView):
         await self.session.submit(self.idx, action)
 
 
+GIMMICK_EMOJI = {"mega": "🧬", "z": "💠", "tera": "💎"}
+
+
 class MoveMenu(ActionMenu):
-    def __init__(self, session: "BattleSession", idx: int):
+    def __init__(self, session: "BattleSession", idx: int, gimmick: Optional[str] = None):
         super().__init__(session, idx)
-        mon = session.engine.sides[idx].active
-        usable = {m["id"] for m in session.engine.usable_moves(idx)}
+        engine = session.engine
+        mon = engine.sides[idx].active
+        options = engine.gimmick_options(idx)
+        self.gimmick = gimmick if gimmick in options else None
+        usable = {m["id"] for m in engine.usable_moves(idx)}
+        z_able = set(engine.z_moves(idx)) if self.gimmick == "z" else set()
         for move in mon.moves():
             pp = mon.pp.get(move["id"], 0)
+            label = f"{move['name']} · {pp} PP"
+            disabled = move["id"] not in usable
+            if self.gimmick == "z":
+                disabled = move["id"] not in z_able
+                if not disabled:
+                    label = f"{be.Z_MOVE_NAMES[move['type']]} ({be.z_power(move)})"
             button = discord.ui.Button(
-                label=f"{move['name']} · {pp} PP"[:80],
+                label=label[:80], row=0,
                 emoji=dex.TYPE_EMOJI.get(move["type"]) or None,
                 style=discord.ButtonStyle.primary if move["category"] != "Status" else discord.ButtonStyle.secondary,
-                disabled=move["id"] not in usable,
+                disabled=disabled,
             )
             button.callback = self._make(move)
             self.add_item(button)
         if not usable:
-            struggle = discord.ui.Button(label="Struggle", style=discord.ButtonStyle.danger)
+            struggle = discord.ui.Button(label="Struggle", style=discord.ButtonStyle.danger, row=0)
             struggle.callback = self._make(dex.get_move("struggle"))
             self.add_item(struggle)
+        for kind in options:
+            on = kind == self.gimmick
+            label = be.GIMMICK_LABELS[kind] + (f": {mon.tera_type}" if kind == "tera" else "")
+            toggle = discord.ui.Button(label=("✓ " if on else "") + label, emoji=GIMMICK_EMOJI[kind], row=1,
+                                       style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary)
+            toggle.callback = self._toggle(kind)
+            self.add_item(toggle)
+
+    def _toggle(self, kind: str):
+        async def callback(interaction: discord.Interaction):
+            if self.stale():
+                await interaction.response.edit_message(
+                    content="This menu is out of date. Use the buttons on the battle again.", embed=None, view=None)
+                return
+            new = None if self.gimmick == kind else kind
+            await interaction.response.edit_message(view=MoveMenu(self.session, self.idx, new))
+        return callback
 
     def _make(self, move: dict):
         async def callback(interaction: discord.Interaction):
-            await self.choose(interaction, be.Action("move", move_id=move["id"]), f"You chose **{move['name']}**.")
+            text = f"You chose **{move['name']}**."
+            if self.gimmick == "z" and move["id"] != "struggle":
+                text = f"💠 Z-Move: **{be.Z_MOVE_NAMES[move['type']]}**!"
+            elif self.gimmick == "mega":
+                text = f"🧬 Mega Evolution, then **{move['name']}**!"
+            elif self.gimmick == "tera":
+                text = f"💎 Terastallize, then **{move['name']}**!"
+            await self.choose(interaction, be.Action("move", move_id=move["id"], gimmick=self.gimmick), text)
         return callback
 
 
@@ -287,6 +350,7 @@ class BattleSession:
         self.result: Optional[BattleResult] = None
         self.last_activity = time.time()
         self.scope = db.current_scope()
+        self.images = True
 
     def __repr__(self) -> str:
         names = " vs ".join(p.name for p in self.participants)
@@ -327,6 +391,7 @@ class BattleSession:
         session.scope = state.get("scope", "")
         session.finished = False
         session.result = None
+        session.images = True
         session.view = BattleView(session)
         return session
 
@@ -353,7 +418,16 @@ class BattleSession:
         self.last_log = self.engine.start()
         self.view = BattleView(self)
         mentions = " ".join(f"<@{p.user_id}>" for p in self.participants if p.user_id is not None)
-        self.message = await self.channel.send(mentions, embed=self._build_embed(), view=self.view)
+        picture = await self._picture()
+        self.message = None
+        if picture is not None:
+            try:
+                self.message = await self.channel.send(mentions, embed=self._build_embed(True), view=self.view,
+                                                       file=picture)
+            except discord.HTTPException:
+                self.images = False  # no Attach Files permission here: play it as text
+        if self.message is None:
+            self.message = await self.channel.send(mentions, embed=self._build_embed(), view=self.view)
         self._register()
         await self._advance()
         return self.message
@@ -406,6 +480,14 @@ class BattleSession:
                 lines.append(f"*Locked into {dex.get_move(mon.choice_lock)['name']} by its {_item_lookup(mon.held)['name']}.*")
             elif mon.held == "assaultvest":
                 lines.append("*Its Assault Vest prevents status moves.*")
+            options = self.engine.gimmick_options(idx)
+            if options:
+                hints = {"mega": f"🧬 Can **Mega Evolve** ({_item_lookup(mon.item)['name']})",
+                         "z": f"💠 Can use a **Z-Move** ({_item_lookup(mon.item)['name']})",
+                         "tera": f"💎 Can **Terastallize** into the {mon.tera_type} type"}
+                lines.append("")
+                lines += [hints[k] for k in options]
+                lines.append("*Turn one on with the buttons below, then pick a move. Each works once per battle.*")
             embed = discord.Embed(title=f"What will {mon.name} do?", description="\n".join(lines), color=0xE12005)
             await ephemeral(interaction, embed=embed, view=MoveMenu(self, idx))
         elif kind == "bag":
@@ -516,7 +598,7 @@ class BattleSession:
         if mon.item:
             ability += f" · @ {_item_lookup(mon.item)['name']}"
         lines = [
-            f"**{mon.individual.display()}**{status}",
+            f"**{mon.display()}**{status}",
             f"{dex.type_badge(mon.types)} · {ability}",
             f"{mon.hp_bar()} {mon.hp}/{mon.max_hp} HP",
         ]
@@ -544,7 +626,26 @@ class BattleSession:
         return {"wild": "🌿 Wild Battle", "ranked": "🏆 Ranked Battle", "gym": "🏟️ Gym Battle",
                 "elite4": "👑 Pokémon League"}.get(self.mode, "⚔️ Trainer Battle")
 
-    def _build_embed(self) -> discord.Embed:
+    WEATHER_NAMES = {"sun": "Harsh sunlight", "rain": "Rain", "sand": "Sandstorm", "snow": "Snow"}
+
+    async def _picture(self) -> Optional[discord.File]:
+        """The battle scene as an image, or None if it can't be drawn."""
+        if not getattr(self, "images", True):
+            return None
+        try:
+            sides = self.engine.sides
+            sprites = [await _battle_sprite(s.active.species, s.active.individual.shiny) for s in sides]
+            infos = [battle_render.mon_info(s.active, [not m.fainted for m in s.mons]) for s in sides]
+            caption = f"Turn {self.engine.turn}"
+            if self.engine.weather:
+                caption += f" · {self.WEATHER_NAMES.get(self.engine.weather, '')}"
+            png = await asyncio.to_thread(battle_render.render, infos, sprites, self.engine.weather, self.mode, caption)
+        except Exception as error:  # drawing must never break a battle
+            print(f"Couldn't draw the battle: {error!r}")
+            return None
+        return discord.File(io.BytesIO(png), filename="battle.png")
+
+    def _build_embed(self, picture: bool = False) -> discord.Embed:
         title = self.title()
         if self.level:
             title += f" (all Pokémon at Lv{self.level})"
@@ -566,16 +667,27 @@ class BattleSession:
         if status:
             em.add_field(name="Waiting on", value="\n".join(status), inline=False)
         foe = self.engine.sides[1].active
-        em.set_thumbnail(url=foe.individual.species.battle_sprite(foe.individual.shiny))
+        if picture:
+            em.set_image(url="attachment://battle.png")
+        else:
+            em.set_thumbnail(url=foe.species.battle_sprite(foe.individual.shiny))
         em.set_footer(text="Your move menu is private: only you can see it.")
         return em
 
     async def _refresh(self) -> None:
-        if self.message is not None and not self.finished:
+        if self.message is None or self.finished:
+            return
+        picture = await self._picture()
+        if picture is not None:
             try:
-                await self.message.edit(embed=self._build_embed(), view=self.view)
+                await self.message.edit(embed=self._build_embed(True), view=self.view, attachments=[picture])
+                return
             except discord.HTTPException:
-                pass
+                self.images = False  # e.g. no Attach Files permission here: carry on as text
+        try:
+            await self.message.edit(embed=self._build_embed(), view=self.view, attachments=[])
+        except discord.HTTPException:
+            pass
 
     # ------------------------------------------------------------- endings
     async def _conclude(self, forfeited_by: Optional[str] = None, timed_out: bool = False) -> None:
@@ -625,7 +737,7 @@ class BattleSession:
         self._unregister()
         if self.message is not None:
             try:
-                await self.message.edit(embed=embeds.battle(self.result), view=None)
+                await self.message.edit(embed=embeds.battle(self.result), view=None, attachments=[])
             except discord.HTTPException:
                 pass
 

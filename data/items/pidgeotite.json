@@ -1,0 +1,8 @@
+{
+  "name": "Pidgeotite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Pidgeot: lets it Mega Evolve into Mega Pidgeot once per battle.",
+  "mega_species": "pidgeotmega",
+  "mega_base": "Pidgeot"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Pinsirite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Pinsir: lets it Mega Evolve into Mega Pinsir once per battle.",
+  "mega_species": "pinsirmega",
+  "mega_base": "Pinsir"
+}

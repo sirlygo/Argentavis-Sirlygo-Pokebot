@@ -1,0 +1,8 @@
+{
+  "name": "Aerodactylite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Aerodactyl: lets it Mega Evolve into Mega Aerodactyl once per battle.",
+  "mega_species": "aerodactylmega",
+  "mega_base": "Aerodactyl"
+}

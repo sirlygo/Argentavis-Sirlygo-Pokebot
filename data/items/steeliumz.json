@@ -1,0 +1,7 @@
+{
+  "name": "Steelium Z",
+  "price": 1500,
+  "category": "zcrystal",
+  "z_type": "Steel",
+  "description": "Held item: once per battle, turns a damaging Steel-type move into a powerful Z-Move."
+}

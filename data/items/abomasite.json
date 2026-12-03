@@ -1,0 +1,8 @@
+{
+  "name": "Abomasite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Abomasnow: lets it Mega Evolve into Mega Abomasnow once per battle.",
+  "mega_species": "abomasnowmega",
+  "mega_base": "Abomasnow"
+}

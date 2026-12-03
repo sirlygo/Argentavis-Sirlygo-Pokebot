@@ -1,0 +1,8 @@
+{
+  "name": "Charizardite X",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Charizard: lets it Mega Evolve into Mega Charizard X once per battle.",
+  "mega_species": "charizardmegax",
+  "mega_base": "Charizard"
+}

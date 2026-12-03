@@ -1,0 +1,8 @@
+{
+  "name": "Slowbronite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Slowbro: lets it Mega Evolve into Mega Slowbro once per battle.",
+  "mega_species": "slowbromega",
+  "mega_base": "Slowbro"
+}

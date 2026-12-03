@@ -1,0 +1,8 @@
+{
+  "name": "Lucarionite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Lucario: lets it Mega Evolve into Mega Lucario once per battle.",
+  "mega_species": "lucariomega",
+  "mega_base": "Lucario"
+}

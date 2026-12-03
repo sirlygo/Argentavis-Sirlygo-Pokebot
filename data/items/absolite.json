@@ -1,0 +1,8 @@
+{
+  "name": "Absolite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Absol: lets it Mega Evolve into Mega Absol once per battle.",
+  "mega_species": "absolmega",
+  "mega_base": "Absol"
+}

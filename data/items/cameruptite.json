@@ -1,0 +1,8 @@
+{
+  "name": "Cameruptite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Camerupt: lets it Mega Evolve into Mega Camerupt once per battle.",
+  "mega_species": "cameruptmega",
+  "mega_base": "Camerupt"
+}

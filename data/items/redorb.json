@@ -1,0 +1,8 @@
+{
+  "name": "Red Orb",
+  "price": 3000,
+  "category": "mega",
+  "description": "Held by Groudon: it undergoes Primal Reversion when it enters battle.",
+  "mega_species": "groudonprimal",
+  "mega_base": "Groudon"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "Psychium Z",
+  "price": 1500,
+  "category": "zcrystal",
+  "z_type": "Psychic",
+  "description": "Held item: once per battle, turns a damaging Psychic-type move into a powerful Z-Move."
+}

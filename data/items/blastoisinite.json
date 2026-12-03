@@ -1,0 +1,8 @@
+{
+  "name": "Blastoisinite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Blastoise: lets it Mega Evolve into Mega Blastoise once per battle.",
+  "mega_species": "blastoisemega",
+  "mega_base": "Blastoise"
+}

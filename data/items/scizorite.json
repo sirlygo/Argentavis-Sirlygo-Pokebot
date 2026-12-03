@@ -1,0 +1,8 @@
+{
+  "name": "Scizorite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Scizor: lets it Mega Evolve into Mega Scizor once per battle.",
+  "mega_species": "scizormega",
+  "mega_base": "Scizor"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "Buginium Z",
+  "price": 1500,
+  "category": "zcrystal",
+  "z_type": "Bug",
+  "description": "Held item: once per battle, turns a damaging Bug-type move into a powerful Z-Move."
+}

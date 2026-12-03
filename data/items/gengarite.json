@@ -1,0 +1,8 @@
+{
+  "name": "Gengarite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Gengar: lets it Mega Evolve into Mega Gengar once per battle.",
+  "mega_species": "gengarmega",
+  "mega_base": "Gengar"
+}
