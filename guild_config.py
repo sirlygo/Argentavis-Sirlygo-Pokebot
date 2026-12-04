@@ -49,6 +49,7 @@ DEFAULTS = {
     "leaderboard_channel": None,  # Mew keeps a live leaderboard message here
     "leaderboard_message": None,
     "auction_channel": None,  # where /auction listings are posted; None = where the command was used
+    "guides": {},             # "guide:channel_id" -> id of the intro message Mew posted there
     "channel_ids": {},        # wild / arena / center / gym / leaderboard / auction channels made by Quick Setup
     "names": {},              # custom Quick Setup names; empty = defaults
 }

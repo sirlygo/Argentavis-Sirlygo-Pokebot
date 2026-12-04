@@ -28,7 +28,11 @@ A server admin (Manage Server permission) runs **`/setup`** to open the dashboar
   and `💰〢ᴀᴜᴄᴛɪᴏɴ-ʜᴏᴜꜱᴇ`. Running it again on a server that already has the first three adds the new ones.
   In the preview you can pick an existing category, reuse an existing channel for wild spawns, or edit the names.
 * Dropdowns pick existing **spawn channels** (up to 5) and the **battle channel**.
-* **🧪 Test Spawn** makes a wild Pokémon appear right away and **📘 Post Guide** posts the getting-started guide.
+* **🧪 Test Spawn** makes a wild Pokémon appear right away.
+* Every channel Mew uses gets an intro message explaining what it's for: how catching works in the spawn channel,
+  battle commands in the arena, the Gym Leaders in the gym, the auction rules in the auction house and a
+  getting-started guide in the Pokémon Center. Quick Setup posts them (also in channels that already existed);
+  **📘 Post Guides** posts any that are missing and refreshes the rest, e.g. after you pick new channels.
 * A checklist shows what is configured and which channels Mew can't post in.
 * **🗑️ Remove** deletes only the channels Quick Setup created (with a confirmation).
 
@@ -36,7 +40,7 @@ The dashboard has four pages:
 
 | Page | Settings |
 |---|---|
-| Channels | spawn channels, battle channel, Quick Setup, Test Spawn, Post Guide, Remove |
+| Channels | spawn channels, battle channel, Quick Setup, Test Spawn, Post Guides, Remove |
 | Spawns | spawn rate, cooldown between spawns, a role to ping for pseudo-legendary/legendary/mythical spawns, server time zone for day/night |
 | Biomes | give each spawn channel a biome (grassland, forest, water, mountain, cave, city, volcano, tundra, mystic) |
 | Rewards | BP earned per message (0–100), and whether this server shares profiles with other servers or keeps its own |
@@ -137,6 +141,7 @@ python3 tools/build_data.py /tmp/showdown.json
 * Mega Evolution, Primal Reversion, Z-Moves and Terastallizing; 49 Mega Stones, 18 Z-Crystals and Tera Shards
   in the shop; `/teratype`; gym leaders and the Elite Four use them
 * Auction house: `/auction sell`, `/auction list`, bidding, Buy Now
+* Every Mew channel gets an intro message; **Post Guides** posts or refreshes them
 * Quick Setup also creates gym, leaderboard and auction house channels; new **Hubs** page in `/setup`;
   a live leaderboard message that updates itself
 

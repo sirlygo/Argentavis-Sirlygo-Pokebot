@@ -72,10 +72,11 @@ def test_every_command_runs(bot, ash, gary):
             ("roll", {"dice": "3d6"}), ("roll", {"dice": "banana"}), ("forfeit", {}), ("battle", {"opponent": ash}),
         ]
         for path, kw in cases:
+            if path == "daily" and not db.USERS[ash.id].get("daily"):  # before /daily adds a random berry
+                bag = db.USERS[ash.id]["items"]
+                assert bag.get("leftovers") == 1 and bag.get("sitrusberry") == 2  # swapped back into the bag
             inter = await bot.run(ash, path, **kw)
             assert inter.sent, f"/{path} sent nothing"
-        bag = db.USERS[ash.id]["items"]
-        assert bag.get("leftovers") == 1 and bag.get("sitrusberry") == 2  # swapped back into the bag
 
         inter = FakeInteraction(bot.client, ash, bot.guild, bot.guild.general, pokemon=1)
         assert [c.name for c in await slash_commands.species_autocomplete(inter, "char")]

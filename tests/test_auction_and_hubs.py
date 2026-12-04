@@ -179,3 +179,43 @@ def test_quick_setup_makes_hub_channels_and_live_leaderboard(bot, ash):
         config = guild_config.get(bot.guild.id)
         assert config["auction_channel"] is None and config["leaderboard_channel"] == bot.guild.general.id
     arun(go())
+
+
+def test_every_channel_gets_a_guide(bot, ash):
+    async def go():
+        dash = (await bot.run(ash, "setup")).sent[0]
+        await bot.click(button(dash.view, "Quick Setup"), ash, dash)
+        await bot.click(button(dash.view, "Create"), ash, dash)
+        assert "Posted a guide in 5 channel(s)" in dash.embed.description
+        made = [c for c in bot.guild.text_channels if c is not bot.guild.general]
+        assert len(made) == 6
+        for channel in made:
+            assert channel.messages and channel.messages[0].embed.description, channel.name
+        titles = {c.messages[0].embed.title for c in made}
+        assert {"🌿 Wild Pokémon appear here!", "⚔️ Battle Arena", "🏟️ Pokémon Gym", "💰 Auction House",
+                "🌴 Welcome to your Pokémon adventure!"} <= titles
+        gym = bot.guild.get_channel(guild_config.get(bot.guild.id)["gym_channel"])
+        assert "Marisol" in gym.messages[0].embed.description
+
+        # Running Quick Setup again doesn't post duplicates
+        await bot.click(button(dash.view, "Quick Setup"), ash, dash)
+        await bot.click(button(dash.view, "Create"), ash, dash)
+        assert all(len([m for m in c.messages if m.embed]) == 1 for c in made)
+
+        # Picking general as a second spawn channel, then Post Guides: new guide there, others refreshed
+        wild = bot.guild.get_channel(guild_config.get(bot.guild.id)["spawn_channels"][0])
+        await bot.select(selects(dash.view, discord.ui.ChannelSelect)[0], [wild, bot.guild.general], ash, dash)
+        await bot.click(button(dash.view, "Post Guides"), ash, dash)
+        assert "Posted guides in <#%d>" % bot.guild.general.id in dash.embed.description
+        assert "Updated the guides" in dash.embed.description
+        assert bot.guild.general.messages[-1].embed.title == "🌿 Wild Pokémon appear here!"
+        assert len(wild.messages) == 1
+
+        # A deleted guide is posted again
+        arena = bot.guild.get_channel(guild_config.get(bot.guild.id)["battle_channel"])
+        arena.messages.clear()
+        guides = guild_config.get(bot.guild.id)["guides"]
+        guild_config.update(bot.guild.id, guides={k: (424242 if k.startswith("arena") else v) for k, v in guides.items()})
+        await bot.click(button(dash.view, "Post Guides"), ash, dash)
+        assert arena.messages and arena.messages[0].embed.title == "⚔️ Battle Arena"
+    arun(go())

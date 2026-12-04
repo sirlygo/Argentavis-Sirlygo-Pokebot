@@ -41,7 +41,10 @@ def _ranked_games(user: dict) -> int:
 def board_embed(guild: discord.Guild) -> discord.Embed:
     """The leaderboard for a server (its own profiles if it keeps them separate)."""
     with db.scoped(db.scope_for_guild(guild.id)):
-        em = discord.Embed(title=f"🏆 {guild.name} Leaderboard", color=0xF1C40F)
+        em = discord.Embed(title=f"🏆 {guild.name} Leaderboard", color=0xF1C40F, description=(
+            "The top trainers in this server. Mew updates this board every 10 minutes.\n"
+            "Climb it by catching Pokémon (`/dex`), winning ranked battles (`/battle ranked: True`), "
+            "earning badges (`/gym challenge`) and saving up BP. See the full lists with `/leaderboard`."))
         em.add_field(name="📖 Pokédex", inline=True, value=_top(
             lambda u: len(u.get("dex_caught", [])), lambda u: f"{len(u.get('dex_caught', []))}/{dex.MAX_DEX}"))
         em.add_field(name="🪙 Richest", inline=True, value=_top(
