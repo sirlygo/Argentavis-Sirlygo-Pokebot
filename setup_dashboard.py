@@ -5,7 +5,8 @@
   reuse an existing channel for wild spawns, edit the names, then create.
 - Channels are named in the fancy style, e.g. 🌿〢ᴡɪʟᴅ-ᴘᴏᴋᴇᴍᴏɴ.
 - Dropdowns choose the spawn channels and the battle channel.
-- Test Spawn and Post Guide round out the Channels page.
+- Test Spawn and Post Guides round out the Channels page. Every channel Mew
+  uses gets an intro message (channel_guides.py).
 - Remove Channels deletes only the channels this bot created.
 - Other pages: Spawns (rate, cooldown, ping role, time zone), Biomes (one per
   spawn channel) and Rewards (BP per message, shared or separate profiles).
@@ -18,6 +19,7 @@ from typing import Dict, List, Optional, Tuple
 import discord
 
 import board
+import channel_guides
 import encounters
 import guild_config
 import spawns
@@ -217,24 +219,7 @@ def dashboard_embed(guild: discord.Guild, note: str = "", page: str = "channels"
 
 
 def welcome_embed(channels: Optional[Dict[str, str]] = None) -> discord.Embed:
-    channels = channels or {}
-    spawn = channels.get("wild", "the spawn channel")
-    arena = f" in {channels['arena']}" if "arena" in channels else ""
-    em = discord.Embed(
-        title="🌴 Welcome to your Pokémon adventure!",
-        description=(
-            f"Wild Pokémon appear in {spawn} as people chat, and chatting earns you **BP** to spend in the shop.\n\n"
-            "**Getting started**\n"
-            "1. `/profile` to make your trainer card (you get 5 Poké Balls)\n"
-            "2. Catch a wild Pokémon with the ball buttons, or battle it first to weaken it\n"
-            "3. `/party view` to see your team, `/summary` to check stats, IVs and nature\n"
-            f"4. `/battle @someone` to challenge another trainer{arena}\n"
-            "5. `/dex` to track your Pokédex progress\n\n"
-            "Type `/` to see every command, or use `/help`."
-        ),
-        color=0xE12005,
-    )
-    return em
+    return channel_guides.welcome(channels or {})
 
 
 # Views ---------------------------------------------------------------------
@@ -323,7 +308,7 @@ class SetupDashboard(AdminView):
 
         self._button("Quick Setup", "✨", discord.ButtonStyle.success, self.quick_setup_button, 3)
         self._button("Test Spawn", "🧪", discord.ButtonStyle.primary, self.test_spawn, 3)
-        self._button("Post Guide", "📘", discord.ButtonStyle.secondary, self.post_guide, 3)
+        self._button("Post Guides", "📘", discord.ButtonStyle.secondary, self.post_guide, 3)
         self._button("Remove", "🗑️", discord.ButtonStyle.danger, self.remove_channels, 3)
 
     def _build_spawns(self, config: dict) -> None:
@@ -526,23 +511,19 @@ class SetupDashboard(AdminView):
         await self.show_dashboard(interaction, f"🧪 A wild Pokémon appeared: {message.jump_url}")
 
     async def post_guide(self, interaction: discord.Interaction):
-        config = guild_config.get(self.guild.id)
-        ids = config.get("channel_ids") or {}
-        channel = self.guild.get_channel(ids.get("center") or 0) or interaction.channel
-        links = {}
-        spawn_links = [m for m in (_mention(self.guild, c) for c in config.get("spawn_channels", [])) if m]
-        if spawn_links:
-            links["wild"] = ", ".join(spawn_links)
-        arena = _mention(self.guild, config.get("battle_channel"))
-        if arena:
-            links["arena"] = arena
-        await interaction.response.defer()
-        try:
-            message = await channel.send(embed=welcome_embed(links))
-        except discord.HTTPException:
-            await self.show_dashboard(interaction, f"❌ I can't post in {channel.mention}. Check my permissions there.")
+        """Post a guide in every channel Mew uses, or refresh the ones already there."""
+        if not channel_guides.targets(self.guild):
+            await self.show_dashboard(interaction, "❌ Pick some channels first (or press **Quick Setup**).")
             return
-        await self.show_dashboard(interaction, f"📘 Guide posted: {message.jump_url}")
+        await interaction.response.defer()
+        result = await channel_guides.post_all(self.guild, update_existing=True)
+        board_error = None
+        if guild_config.get(self.guild.id).get("leaderboard_channel"):
+            board_error = await board.update(self.guild)
+        note = channel_guides.summary(*result)
+        if board_error:
+            note += f"\n❌ {board_error}"
+        await self.show_dashboard(interaction, note)
 
     async def bp(self, interaction: discord.Interaction):
         await interaction.response.send_modal(BPModal(self))
@@ -757,7 +738,6 @@ async def quick_setup(guild: discord.Guild, reason: str = "Mew setup",
         remember(category)
 
     channels = {}
-    new_center = None
     for key, topic in CHANNELS.items():
         if key == "wild" and wild_id and guild.get_channel(wild_id):
             channels[key] = guild.get_channel(wild_id)
@@ -785,8 +765,6 @@ async def quick_setup(guild: discord.Guild, reason: str = "Mew setup",
             channel = await category.create_text_channel(name, topic=topic, reason=reason, overwrites=overwrites)
             remember(channel)
             made.append(channel.mention)
-            if key == "center":
-                new_center = channel
         channels[key] = channel
         channel_ids[key] = channel.id
         guild_config.update(guild.id, channel_ids=dict(channel_ids))
@@ -804,17 +782,17 @@ async def quick_setup(guild: discord.Guild, reason: str = "Mew setup",
         await board.update(guild)
     except discord.HTTPException:
         pass
-    if new_center is not None:
-        try:
-            await new_center.send(embed=welcome_embed({k: channels[k].mention for k in ("wild", "arena")}))
-        except discord.HTTPException:
-            pass
+    guides_posted, _, guides_failed = await channel_guides.post_all(guild)
 
     parts = []
     if made:
         parts.append("Created " + ", ".join(made) + ".")
     if updated:
         parts.append("Updated " + ", ".join(updated) + ".")
+    if guides_posted:
+        parts.append(f"Posted a guide in {len(guides_posted)} channel(s).")
+    if guides_failed:
+        parts.append("Couldn't post a guide in " + ", ".join(guides_failed) + ".")
     return " ".join(parts) or "All channels already existed, so I just linked them up."
 
 
@@ -842,6 +820,8 @@ async def remove_created_channels(guild: discord.Guild, reason: str = "Mew clean
         spawn_channels=[c for c in config.get("spawn_channels", []) if c not in deleted],
         battle_channel=None if battle_channel in deleted else battle_channel,
         **{key: None for key in CONFIG_KEYS.values() if config.get(key) in deleted},
+        guides={slot: mid for slot, mid in (config.get("guides") or {}).items()
+                if int(slot.split(":")[1]) not in deleted},
         category_id=None if config.get("category_id") in deleted else config.get("category_id"),
     )
     return len(deleted)
