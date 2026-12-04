@@ -80,12 +80,15 @@ def help():
             "`/battle opponent:@trainer` (optional `level:`, or `ranked: True` for a rated Lv50 battle).\n"
             "Use the **Fight / Pokémon / Bag** buttons: your menu is private. `/forfeit` to give up.\n"
             "Wild Pokémon: press **Battle** to weaken it, then throw balls from the **Bag**.\n"
-            "`/gym list` · `/gym challenge`: earn 8 badges, then take on the Elite Four."
+            "`/gym list` · `/gym challenge`: earn 8 badges, then take on the Elite Four.\n"
+            "Once per battle: **Mega Evolve** (hold the Mega Stone), use a **Z-Move** (hold a Z-Crystal) "
+            "or **Terastallize** (`/teratype` changes it). Turn them on in the move menu."
         ),
         inline=False,
     )
     em.add_field(name="🔁 Trading", value="`/trade partner:@trainer`, set offers, both press **Confirm**. "
-                                         "Some Pokémon evolve when traded!", inline=False)
+                                         "Some Pokémon evolve when traded!\n"
+                                         "`/auction sell` · `/auction list`: bid on Pokémon and items", inline=False)
     em.add_field(name="🎯 Daily", value="`/daily` reward (keep your streak!) · `/quests` daily & weekly quests",
                  inline=False)
     em.add_field(name="🛒 Shop", value="`/shop` · `/buy` · `/bag`", inline=False)
@@ -492,6 +495,7 @@ def pokemon_summary(pokemon_instance: classes.Individual):
         f"**Ability:** {mon.ability}{hidden}" + (f" — {ability.get('shortDesc')}" if ability.get("shortDesc") else ""),
         f"**Friendship:** {mon.friendship}/255",
     ]
+    lines.append(f"**Tera Type:** {dex.TYPE_EMOJI.get(mon.tera_type, '')} {mon.tera_type}")
     if mon.held_item:
         item = ITEMS[mon.held_item] if mon.held_item in ITEMS else {"name": mon.held_item}
         lines.append(f"**Held item:** {item['name']}" + (f" — {item['description']}" if item.get("description") else ""))
@@ -615,7 +619,8 @@ def shop(category: Optional[str] = None):
         lines = []
         for key in items_in_category(cat):
             item = ITEMS[key]
-            emoji = BALL_EMOJI.get(key, {"medicine": "🧴", "evolution": "💎", "held": "🎽", "berry": "🫐"}.get(cat, "•"))
+            emoji = BALL_EMOJI.get(key, {"medicine": "🧴", "evolution": "💎", "held": "🎽", "berry": "🫐",
+                                       "mega": "🧬", "zcrystal": "💠"}.get(cat, "•"))
             if cat == "evolution":
                 lines.append(f"{emoji} **{item['name']}** — {item['price']} BP")
             else:

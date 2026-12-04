@@ -11,6 +11,7 @@ from typing import List, Optional
 import discord
 from discord import app_commands
 
+import auction
 import battle
 import box_view
 import classes
@@ -144,6 +145,19 @@ async def holdable_autocomplete(interaction: discord.Interaction, current: str):
         label = f"{item['name']} ×{db.USERS[uid]['items'][key]}"
         if _rank(label, current) is not None:
             choices.append(app_commands.Choice(name=label, value=key))
+    return choices[:25]
+
+
+async def any_bag_item_autocomplete(interaction: discord.Interaction, current: str):
+    uid = interaction.user.id
+    if uid not in db.USERS:
+        return []
+    choices = []
+    for key, qty in db.USERS[uid].get("items", {}).items():
+        if qty > 0 and key in db.ITEMS:
+            label = f"{db.ITEMS[key]['name']} ×{qty}"
+            if _rank(label, current) is not None:
+                choices.append(app_commands.Choice(name=label, value=key))
     return choices[:25]
 
 
@@ -457,6 +471,40 @@ def register(tree: app_commands.CommandTree) -> None:
 
     tree.add_command(gym)
 
+    # -- Auction house ---------------------------------------------------
+    auction_group = app_commands.Group(name="auction", description="Buy and sell Pokémon and items",
+                                       guild_only=True)
+
+    @auction_group.command(name="sell", description="Put a Pokémon or items up for auction")
+    @app_commands.describe(pokemon="A Pokémon from your collection", item="Or an item from your bag",
+                           quantity="How many of the item", starting_bid="The lowest first bid, in BP",
+                           buy_now="Optional price to win straight away", duration="How long the auction runs")
+    @app_commands.autocomplete(pokemon=collection_autocomplete, item=any_bag_item_autocomplete)
+    @app_commands.choices(duration=[app_commands.Choice(name=label, value=hours)
+                                    for hours, label in auction.DURATIONS.items()])
+    async def auction_sell(interaction: discord.Interaction, starting_bid: app_commands.Range[int, 1, 10_000_000],
+                           pokemon: Optional[int] = None, item: Optional[str] = None,
+                           quantity: app_commands.Range[int, 1, 99] = 1,
+                           buy_now: Optional[app_commands.Range[int, 2, 10_000_000]] = None,
+                           duration: Optional[app_commands.Choice[int]] = None):
+        error = await auction.sell(interaction, pokemon, item, quantity, starting_bid, buy_now,
+                                   duration.value if duration else 24)
+        if error:
+            await send(interaction, content=error, ephemeral=True)
+
+    @auction_group.command(name="list", description="See everything up for auction")
+    async def auction_list(interaction: discord.Interaction):
+        await send(interaction, embed=auction.list_embed(interaction.user), ephemeral=True)
+
+    tree.add_command(auction_group)
+
+    @tree.command(name="teratype", description="Change a Pokémon's Tera Type with a Tera Shard")
+    @app_commands.describe(pokemon="A Pokémon from your collection", tera_type="Its new Tera Type")
+    @app_commands.autocomplete(pokemon=collection_autocomplete)
+    @app_commands.choices(tera_type=[app_commands.Choice(name=t, value=t) for t in dex.TYPE_EMOJI])
+    async def teratype_cmd(interaction: discord.Interaction, pokemon: int, tera_type: app_commands.Choice[str]):
+        await send(interaction, users.set_tera_type(interaction.user.id, pokemon, tera_type.value))
+
     # -- Shop ------------------------------------------------------------
     @tree.command(name="shop", description="The PokéMart")
     @app_commands.choices(category=[
@@ -466,6 +514,8 @@ def register(tree: app_commands.CommandTree) -> None:
         app_commands.Choice(name="Held items", value="held"),
         app_commands.Choice(name="Berries", value="berry"),
         app_commands.Choice(name="Evolution items", value="evolution"),
+        app_commands.Choice(name="Mega Stones", value="mega"),
+        app_commands.Choice(name="Z-Crystals & Tera Shards", value="zcrystal"),
     ])
     async def shop_cmd(interaction: discord.Interaction, category: Optional[app_commands.Choice[str]] = None):
         cat = category.value if category and category.value != "main" else None

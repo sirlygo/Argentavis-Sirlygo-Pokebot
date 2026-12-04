@@ -1,0 +1,8 @@
+{
+  "name": "Manectite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Manectric: lets it Mega Evolve into Mega Manectric once per battle.",
+  "mega_species": "manectricmega",
+  "mega_base": "Manectric"
+}

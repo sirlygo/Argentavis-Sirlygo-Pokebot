@@ -1,0 +1,8 @@
+{
+  "name": "Diancite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Diancie: lets it Mega Evolve into Mega Diancie once per battle.",
+  "mega_species": "dianciemega",
+  "mega_base": "Diancie"
+}

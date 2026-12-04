@@ -1,0 +1,7 @@
+{
+  "name": "Poisonium Z",
+  "price": 1500,
+  "category": "zcrystal",
+  "z_type": "Poison",
+  "description": "Held item: once per battle, turns a damaging Poison-type move into a powerful Z-Move."
+}

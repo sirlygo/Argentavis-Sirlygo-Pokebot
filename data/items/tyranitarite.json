@@ -1,0 +1,8 @@
+{
+  "name": "Tyranitarite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Tyranitar: lets it Mega Evolve into Mega Tyranitar once per battle.",
+  "mega_species": "tyranitarmega",
+  "mega_base": "Tyranitar"
+}

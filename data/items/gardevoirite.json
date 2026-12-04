@@ -1,0 +1,8 @@
+{
+  "name": "Gardevoirite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Gardevoir: lets it Mega Evolve into Mega Gardevoir once per battle.",
+  "mega_species": "gardevoirmega",
+  "mega_base": "Gardevoir"
+}

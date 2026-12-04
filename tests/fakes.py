@@ -56,7 +56,8 @@ def check_view(v) -> None:
 
 
 class FakeMessage:
-    def __init__(self, channel, content=None, embed=None, view=None):
+    def __init__(self, channel, content=None, embed=None, view=None, files=()):
+        self.files = list(files)
         self.id = next(_ids)
         self.channel = channel
         self.content = content
@@ -75,6 +76,8 @@ class FakeMessage:
         if view is not discord.utils.MISSING:
             check_view(view)
             self.view = view
+        if "attachments" in kw:
+            self.files = list(kw["attachments"])
         return self
 
     async def delete(self):
@@ -84,9 +87,19 @@ class FakeMessage:
 async def _send(self, content=None, embed=None, view=None, **kw):
     check_embed(embed)
     check_view(view)
-    m = FakeMessage(self, content, embed, view)
+    files = [kw["file"]] if kw.get("file") else list(kw.get("files") or [])
+    m = FakeMessage(self, content, embed, view, files)
     self.messages.append(m)
     return m
+
+
+class _MissingMessage:
+    def __init__(self, message_id):
+        self.id = message_id
+
+    async def edit(self, **kw):
+        response = type("R", (), {"status": 404, "reason": "Not Found"})()
+        raise discord.NotFound(response, "Unknown Message")
 
 
 class FakeText(discord.TextChannel):
@@ -101,6 +114,12 @@ class FakeText(discord.TextChannel):
         self.position = 0
 
     send = _send
+
+    def get_partial_message(self, message_id):
+        message = MESSAGES.get(message_id)
+        if message is None or message.channel is not self:
+            return _MissingMessage(message_id)
+        return message
 
     @property
     def type(self):
@@ -146,8 +165,9 @@ class FakeCategory(discord.CategoryChannel):
         if name is not None:
             self.name = name
 
-    async def create_text_channel(self, name, topic=None, reason=None):
+    async def create_text_channel(self, name, topic=None, reason=None, overwrites=None):
         c = FakeText(self.guild, name, topic, self)
+        c.given_overwrites = overwrites or {}
         self.guild._channels[c.id] = c
         return c
 
@@ -194,6 +214,7 @@ class FakeGuild:
         self._channels = {}
         self._roles = {}
         self.me = FakeMember(999, "Mew", admin=True)
+        self.default_role = FakeRole(gid, "@everyone")
         self.general = FakeText(self, "general")
         self._channels[self.general.id] = self.general
         self.system_channel = self.general

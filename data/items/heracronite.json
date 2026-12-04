@@ -1,0 +1,8 @@
+{
+  "name": "Heracronite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Heracross: lets it Mega Evolve into Mega Heracross once per battle.",
+  "mega_species": "heracrossmega",
+  "mega_base": "Heracross"
+}

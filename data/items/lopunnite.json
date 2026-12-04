@@ -1,0 +1,8 @@
+{
+  "name": "Lopunnite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Lopunny: lets it Mega Evolve into Mega Lopunny once per battle.",
+  "mega_species": "lopunnymega",
+  "mega_base": "Lopunny"
+}

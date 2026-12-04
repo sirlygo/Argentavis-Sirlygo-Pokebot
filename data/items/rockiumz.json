@@ -1,0 +1,7 @@
+{
+  "name": "Rockium Z",
+  "price": 1500,
+  "category": "zcrystal",
+  "z_type": "Rock",
+  "description": "Held item: once per battle, turns a damaging Rock-type move into a powerful Z-Move."
+}

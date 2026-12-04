@@ -1,0 +1,8 @@
+{
+  "name": "Banettite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Banette: lets it Mega Evolve into Mega Banette once per battle.",
+  "mega_species": "banettemega",
+  "mega_base": "Banette"
+}

@@ -17,6 +17,7 @@ from typing import Dict, List, Optional, Tuple
 
 import discord
 
+import board
 import encounters
 import guild_config
 import spawns
@@ -28,12 +29,20 @@ DEFAULT_NAMES = {
     "wild": "🌿 wild-pokemon",
     "arena": "⚔️ battle-arena",
     "center": "🏥 pokemon-center",
+    "gym": "🏟️ pokemon-gym",
+    "leaderboard": "🏆 leaderboard",
+    "auction": "💰 auction-house",
 }
 CHANNELS = {
     "wild": "🌿 Wild Pokémon appear here as people chat. Battle them or throw a Poké Ball!",
     "arena": "⚔️ Trainer battles happen here. Challenge someone with /battle.",
     "center": "🏥 Use Mew's commands here: /dex, /summary, /party, /shop, /help…",
+    "gym": "🏟️ Gym Leader and Elite Four battles happen here. Start one with /gym challenge.",
+    "leaderboard": "🏆 The server's top trainers, updated by Mew every 10 minutes.",
+    "auction": "💰 Buy and sell Pokémon and items. List something with /auction sell.",
 }
+READ_ONLY = {"leaderboard"}  # only Mew posts here
+CONFIG_KEYS = {"gym": "gym_channel", "leaderboard": "leaderboard_channel", "auction": "auction_channel"}
 SEPARATOR = "〢"
 SMALL_CAPS = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ")
 REQUIRED_PERMS = {
@@ -50,6 +59,7 @@ PAGES = {
     "spawns": ("Spawns", "🎲"),
     "biomes": ("Biomes", "🗺️"),
     "rewards": ("Rewards", "🎁"),
+    "hubs": ("Hubs", "📌"),
 }
 PAGE_HELP = {
     "channels": "Pick where wild Pokémon spawn and where battles happen, or press **Quick Setup** to create channels.",
@@ -57,6 +67,7 @@ PAGE_HELP = {
               "and your time zone for day/night spawns.",
     "biomes": "Give each spawn channel a biome: matching types appear much more often there.",
     "rewards": "BP earned per message, and whether this server shares profiles with other servers.",
+    "hubs": "Channels for gym battles, the live leaderboard and the auction house.",
 }
 
 
@@ -182,6 +193,12 @@ def dashboard_embed(guild: discord.Guild, note: str = "", page: str = "channels"
         line(True, "Spawn cooldown", guild_config.SPAWN_COOLDOWNS.get(config.get("spawn_cooldown", 0), "Custom")),
         line(bool(role), "Rare spawn ping", f"<@&{role}>" if role else "off"),
         line(tod != "off", "Day/night spawns", tod),
+        line(bool(_mention(guild, config.get("gym_channel"))), "Gym channel",
+             _mention(guild, config.get("gym_channel")) or "uses the battle channel"),
+        line(bool(_mention(guild, config.get("leaderboard_channel"))), "Leaderboard",
+             _mention(guild, config.get("leaderboard_channel")) or "off"),
+        line(bool(_mention(guild, config.get("auction_channel"))), "Auction house",
+             _mention(guild, config.get("auction_channel")) or "wherever `/auction sell` is used"),
         line(True, "BP per message", str(config.get("bp_per_message", 1))),
         line(True, "Profiles", "separate for this server" if config.get("separate_profiles")
              else "shared with other servers"),
@@ -365,6 +382,42 @@ class SetupDashboard(AdminView):
                      for key, (label, emoji, types) in spawns.BIOMES.items()])
         self.biome_select.callback = self._set_biome
         self.add_item(self.biome_select)
+
+    def _build_hubs(self, config: dict) -> None:
+        self.hub_selects = {}
+        for row, (key, placeholder) in enumerate((
+                ("gym_channel", "🏟️ Gym channel (gym and Elite Four battles)"),
+                ("leaderboard_channel", "🏆 Leaderboard channel (Mew keeps a live board here)"),
+                ("auction_channel", "💰 Auction house channel"),
+        ), start=1):
+            current = self.guild.get_channel(config.get(key) or 0)
+            select = discord.ui.ChannelSelect(placeholder=placeholder, channel_types=[discord.ChannelType.text],
+                                              min_values=0, max_values=1, row=row,
+                                              default_values=[current] if current else [])
+            select.callback = self._set_hub(key)
+            self.hub_selects[key] = select
+            self.add_item(select)
+        self._button("Refresh Leaderboard", "🔄", discord.ButtonStyle.secondary, self.refresh_board, 4)
+
+    def _set_hub(self, key: str):
+        async def callback(interaction: discord.Interaction):
+            values = self.hub_selects[key].values
+            changes = {key: values[0].id if values else None}
+            if key == "leaderboard_channel":
+                changes["leaderboard_message"] = None
+            guild_config.update(self.guild.id, **changes)
+            note = "✅ Saved."
+            if key == "leaderboard_channel" and values:
+                await interaction.response.defer()
+                error = await board.update(self.guild)
+                note = f"❌ {error}" if error else f"✅ Leaderboard posted in {values[0].mention}."
+            await self.show_dashboard(interaction, note)
+        return callback
+
+    async def refresh_board(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        error = await board.update(self.guild)
+        await self.show_dashboard(interaction, f"❌ {error}" if error else "✅ Leaderboard updated.")
 
     def _build_rewards(self, config: dict) -> None:
         self._button("Set BP per message", "💰", discord.ButtonStyle.secondary, self.bp, 1)
@@ -569,7 +622,10 @@ class QuickSetupView(AdminView):
         lines = [f"📁 **{category.name}** *(existing)*" if category else f"📁 **{names['category']}**"]
         lines.append(f"┣ {wild.mention} *(existing, wild spawns)*" if wild else f"┣ **{names['wild']}** *(wild spawns)*")
         lines.append(f"┣ **{names['arena']}** *(trainer battles)*")
-        lines.append(f"┗ **{names['center']}** *(commands + guide)*")
+        lines.append(f"┣ **{names['center']}** *(commands + guide)*")
+        lines.append(f"┣ **{names['gym']}** *(gym and Elite Four battles)*")
+        lines.append(f"┣ **{names['leaderboard']}** *(live leaderboard, read-only)*")
+        lines.append(f"┗ **{names['auction']}** *(auction house)*")
         em.description = ((f"{note}\n\n" if note else "") + "\n".join(lines)
                           + "\n\nNothing changes until you press **Create**.")
         return em
@@ -606,6 +662,10 @@ class QuickSetupView(AdminView):
     async def edit_names(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(NamesModal(self))
 
+    @discord.ui.button(label="More Names", emoji="✏️", style=discord.ButtonStyle.secondary, row=2)
+    async def more_names(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(NamesModal(self, NamesModal.MORE))
+
     @discord.ui.button(label="Back", style=discord.ButtonStyle.secondary, row=2)
     async def back(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.show_dashboard(interaction)
@@ -618,19 +678,25 @@ class NamesModal(ScopedModal, title="Channel names"):
         "arena": "Battles (emoji then name)",
         "center": "Commands (emoji then name)",
     }
+    MORE = {
+        "gym": "Gym battles (emoji then name)",
+        "leaderboard": "Leaderboard (emoji then name)",
+        "auction": "Auction house (emoji then name)",
+    }
 
-    def __init__(self, wizard: QuickSetupView):
+    def __init__(self, wizard: QuickSetupView, labels: Optional[Dict[str, str]] = None):
         super().__init__(timeout=300)
         self.wizard = wizard
         current = saved_names(wizard.guild.id)
         self.inputs = {}
-        for key, label in self.LABELS.items():
+        for key, label in (labels or self.LABELS).items():
             field = discord.ui.TextInput(label=label, default=current[key], max_length=60)
             self.inputs[key] = field
             self.add_item(field)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        names = {key: field.value.strip() or DEFAULT_NAMES[key] for key, field in self.inputs.items()}
+        names = dict(guild_config.get(self.wizard.guild.id).get("names") or {})
+        names.update({key: field.value.strip() or DEFAULT_NAMES[key] for key, field in self.inputs.items()})
         guild_config.update(self.wizard.guild.id, names=names)
         await self.wizard._again(interaction, "✅ Names updated. The fancy styling is added automatically.")
 
@@ -710,7 +776,13 @@ async def quick_setup(guild: discord.Guild, reason: str = "Mew setup",
         else:
             channel = discord.utils.get(category.text_channels, name=name)
         if channel is None:
-            channel = await category.create_text_channel(name, topic=topic, reason=reason)
+            overwrites = {}
+            if key in READ_ONLY:
+                overwrites[guild.default_role] = discord.PermissionOverwrite(send_messages=False)
+                if guild.me is not None:
+                    overwrites[guild.me] = discord.PermissionOverwrite(view_channel=True, send_messages=True,
+                                                                       embed_links=True)
+            channel = await category.create_text_channel(name, topic=topic, reason=reason, overwrites=overwrites)
             remember(channel)
             made.append(channel.mention)
             if key == "center":
@@ -724,7 +796,14 @@ async def quick_setup(guild: discord.Guild, reason: str = "Mew setup",
         category_id=category.id,
         spawn_channels=[channels["wild"].id],
         battle_channel=channels["arena"].id,
+        **{config_key: channels[key].id for key, config_key in CONFIG_KEYS.items()},
     )
+    if config.get("leaderboard_channel") != channels["leaderboard"].id:
+        guild_config.update(guild.id, leaderboard_message=None)
+    try:
+        await board.update(guild)
+    except discord.HTTPException:
+        pass
     if new_center is not None:
         try:
             await new_center.send(embed=welcome_embed({k: channels[k].mention for k in ("wild", "arena")}))
@@ -762,6 +841,7 @@ async def remove_created_channels(guild: discord.Guild, reason: str = "Mew clean
         channel_ids={k: v for k, v in (config.get("channel_ids") or {}).items() if v not in deleted},
         spawn_channels=[c for c in config.get("spawn_channels", []) if c not in deleted],
         battle_channel=None if battle_channel in deleted else battle_channel,
+        **{key: None for key in CONFIG_KEYS.values() if config.get(key) in deleted},
         category_id=None if config.get("category_id") in deleted else config.get("category_id"),
     )
     return len(deleted)

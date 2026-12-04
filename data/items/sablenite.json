@@ -1,0 +1,8 @@
+{
+  "name": "Sablenite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Sableye: lets it Mega Evolve into Mega Sableye once per battle.",
+  "mega_species": "sableyemega",
+  "mega_base": "Sableye"
+}

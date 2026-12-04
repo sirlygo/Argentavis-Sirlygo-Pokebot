@@ -448,7 +448,8 @@ def release(uid: int, index: int, confirm: bool) -> Reply:
     return Reply(f"{mon.get_name()} was released. Bye-bye, {mon.get_name()}!{extra}")
 
 
-HOLDABLE_CATEGORIES = ("held", "berry", "evolution")
+HOLDABLE_CATEGORIES = ("held", "berry", "evolution", "mega", "zcrystal")
+NOT_HOLDABLE = {"terashard"}
 
 
 def holdable_items(uid: int) -> List[str]:
@@ -456,7 +457,8 @@ def holdable_items(uid: int) -> List[str]:
     if uid not in USERS:
         return []
     bag = ensure_user_record(uid).get("items", {})
-    return [k for k, qty in bag.items() if qty > 0 and k in ITEMS and ITEMS[k].get("category") in HOLDABLE_CATEGORIES]
+    return [k for k, qty in bag.items() if qty > 0 and k in ITEMS and ITEMS[k].get("category") in HOLDABLE_CATEGORIES
+            and k not in NOT_HOLDABLE]
 
 
 def give_item(uid: int, index: int, item: str) -> Reply:
@@ -468,7 +470,9 @@ def give_item(uid: int, index: int, item: str) -> Reply:
         hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
         return error(f"I don't know that item.{hint}")
     data = ITEMS[key]
-    if data.get("category") not in HOLDABLE_CATEGORIES:
+    if data.get("category") not in HOLDABLE_CATEGORIES or key in NOT_HOLDABLE:
+        if key == "terashard":
+            return error("Tera Shards aren't held: use `/teratype` to change a Pokémon's Tera Type.")
         return error(f"{data['name']} can't be held. Poké Balls and medicine are used from the bag.")
     if not economy.user_spend_item(uid, key, 1):
         return error(f"You don't have a {data['name']}. Check `/bag` or `/shop`.")
@@ -478,7 +482,26 @@ def give_item(uid: int, index: int, item: str) -> Reply:
         returned = f" It was holding {ITEMS[mon.held_item]['name']}, which went back to your bag."
     mon.held_item = key
     save_collection_mon(uid, pos, mon)
-    return Reply(f"{mon.get_name()} is now holding **{data['name']}**.{returned}\n*{data.get('description', '')}*")
+    note = ""
+    base = data.get("mega_base")
+    if base and mon.species.name != base:
+        note = f"\n⚠️ Only {base} can use it, so it does nothing for {mon.species.name}."
+    return Reply(f"{mon.get_name()} is now holding **{data['name']}**.{returned}\n*{data.get('description', '')}*{note}")
+
+
+def set_tera_type(uid: int, index: int, tera_type: str) -> Reply:
+    pos, mon, err = _find(uid, index)
+    if err:
+        return err
+    if mon.tera_type == tera_type:
+        return error(f"{mon.get_name()}'s Tera Type is already {tera_type}.")
+    if not economy.user_spend_item(uid, "terashard", 1):
+        return error("You need a **Tera Shard** for that. Buy one with `/buy item: Tera Shard`.")
+    old = mon.tera_type
+    mon.tera_type = tera_type
+    save_collection_mon(uid, pos, mon)
+    return Reply(f"💎 {mon.get_name()}'s Tera Type changed from {old} to **{tera_type}**. "
+                 "It can Terastallize into it once per battle.")
 
 
 def take_item(uid: int, index: int) -> Reply:

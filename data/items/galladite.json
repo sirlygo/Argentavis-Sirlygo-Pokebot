@@ -1,0 +1,8 @@
+{
+  "name": "Galladite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Gallade: lets it Mega Evolve into Mega Gallade once per battle.",
+  "mega_species": "gallademega",
+  "mega_base": "Gallade"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Altarianite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Altaria: lets it Mega Evolve into Mega Altaria once per battle.",
+  "mega_species": "altariamega",
+  "mega_base": "Altaria"
+}

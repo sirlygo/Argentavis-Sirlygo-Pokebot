@@ -1,0 +1,8 @@
+{
+  "name": "Ampharosite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Ampharos: lets it Mega Evolve into Mega Ampharos once per battle.",
+  "mega_species": "ampharosmega",
+  "mega_base": "Ampharos"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Latiosite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Latios: lets it Mega Evolve into Mega Latios once per battle.",
+  "mega_species": "latiosmega",
+  "mega_base": "Latios"
+}

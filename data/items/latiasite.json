@@ -1,0 +1,8 @@
+{
+  "name": "Latiasite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Latias: lets it Mega Evolve into Mega Latias once per battle.",
+  "mega_species": "latiasmega",
+  "mega_base": "Latias"
+}

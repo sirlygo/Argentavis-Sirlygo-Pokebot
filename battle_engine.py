@@ -19,9 +19,14 @@ Implemented:
 - Held items: Leftovers, Life Orb, Choice items, Focus Sash, Assault Vest,
   Eviolite, type boosters, berries and more (see HELD_ITEM_* below).
   Items used up in battle are reported in BattleMon.consumed_item.
+- Battle gimmicks, each once per battle per side: Mega Evolution (holding the
+  right Mega Stone), Z-Moves (holding a Z-Crystal) and Terastallizing (the
+  Pokémon's Tera Type). Groudon and Kyogre with the Red/Blue Orb undergo
+  Primal Reversion when they enter battle.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -52,7 +57,7 @@ VARIABLE_POWER = {"lowkick", "grassknot", "flail", "reversal", "heavyslam", "hea
                   "electroball", "return", "frustration"}
 WEATHER_MOVES = {"sunnyday": "sun", "raindance": "rain", "sandstorm": "sand", "snowscape": "snow", "hail": "snow"}
 WEATHER_ABILITIES = {"Drought": "sun", "Drizzle": "rain", "Sand Stream": "sand", "Snow Warning": "snow",
-                     "Orichalcum Pulse": "sun"}
+                     "Orichalcum Pulse": "sun", "Desolate Land": "sun", "Primordial Sea": "rain"}
 WEATHER_TEXT = {
     "sun": ("The sunlight turned harsh!", "The harsh sunlight faded."),
     "rain": ("It started to rain!", "The rain stopped."),
@@ -102,6 +107,48 @@ FLINCH_ITEMS = {"kingsrock", "razorfang"}
 CRIT_ITEMS = {"scopelens", "razorclaw"}
 UNREMOVABLE_ABILITIES = {"Sticky Hold"}
 
+# Gimmicks ------------------------------------------------------------------
+GIMMICKS = ("mega", "z", "tera")
+GIMMICK_LABELS = {"mega": "Mega Evolve", "z": "Z-Move", "tera": "Terastallize"}
+Z_MOVE_NAMES = {
+    "Normal": "Breakneck Blitz", "Fighting": "All-Out Pummeling", "Flying": "Supersonic Skystrike",
+    "Poison": "Acid Downpour", "Ground": "Tectonic Rage", "Rock": "Continental Crush", "Bug": "Savage Spin-Out",
+    "Ghost": "Never-Ending Nightmare", "Steel": "Corkscrew Crash", "Fire": "Inferno Overdrive",
+    "Water": "Hydro Vortex", "Grass": "Bloom Doom", "Electric": "Gigavolt Havoc", "Psychic": "Shattered Psyche",
+    "Ice": "Subzero Slammer", "Dragon": "Devastating Drake", "Dark": "Black Hole Eclipse", "Fairy": "Twinkle Tackle",
+}
+
+
+def z_power(move: dict) -> int:
+    """Z-Move power from the base move (the Gen 7 table)."""
+    if move.get("ohko"):
+        return 180
+    if move.get("damage"):
+        return 100
+    bp = move.get("basePower") or 0
+    if bp == 0:
+        return 160  # variable-power moves (Low Kick, Gyro Ball...)
+    for limit, power in ((55, 100), (65, 120), (75, 140), (85, 160), (95, 175), (100, 180), (110, 185),
+                         (125, 190), (130, 195)):
+        if bp <= limit:
+            return power
+    return 200
+
+
+def z_move(move: dict) -> dict:
+    """The Z-Move a damaging move turns into."""
+    return {
+        "id": "zmove", "num": 0, "name": Z_MOVE_NAMES.get(move["type"], "Z-Move"), "type": move["type"],
+        "category": move["category"], "basePower": z_power(move), "accuracy": True, "pp": 1, "priority": 0,
+        "flags": [f for f in move.get("flags", []) if f == "contact"], "target": "normal", "critRatio": 1,
+        "isZ": True, "baseMove": move["name"],
+    }
+
+
+def _fixed_item(key: Optional[str]) -> bool:
+    """Mega Stones and Z-Crystals can't be knocked off, stolen or swapped."""
+    return bool(key) and default_item_lookup(key).get("category") in ("mega", "zcrystal")
+
 
 def _always_spend(uid, key) -> bool:
     return True
@@ -133,6 +180,7 @@ class Action:
     move_id: Optional[str] = None
     slot: Optional[int] = None
     item_key: Optional[str] = None
+    gimmick: Optional[str] = None  # mega, z or tera
 
 
 class BattleMon:
@@ -153,6 +201,11 @@ class BattleMon:
         self.faced: set = set()  # opposing BattleMons this one battled (for experience)
         self.item: Optional[str] = getattr(individual, "held_item", None) or None
         self.consumed_item: Optional[str] = None  # set when a berry, Focus Sash etc. is used up
+        self.form = None  # Mega or Primal species while transformed
+        self.gimmick: Optional[str] = None  # mega, primal, z or tera once used
+        self.tera_type: str = getattr(individual, "tera_type", None) or self.types[0]
+        self.terastallized = False
+        self.original_types = list(self.types)  # its types before Terastallizing
         self.reset_volatiles()
 
     def reset_volatiles(self) -> None:
@@ -172,6 +225,62 @@ class BattleMon:
     @property
     def name(self) -> str:
         return self.individual.get_name()
+
+    @property
+    def species(self):
+        return self.form or self.individual.species
+
+    def form_label(self) -> str:
+        """'Mega Charizard X', 'Primal Kyogre', or just the species name."""
+        base = self.individual.species.name
+        if self.form is None:
+            return base
+        forme = self.form.data.get("forme", "")
+        if forme == "Primal":
+            return f"Primal {base}"
+        suffix = f" {forme.split('-')[-1]}" if "-" in forme else ""
+        return f"Mega {base}{suffix}"
+
+    def display(self) -> str:
+        """Like Individual.display(), showing a Mega/Primal form and Tera Type."""
+        ind = self.individual
+        if self.form is None:
+            text = ind.display()
+        else:
+            name = f"{ind.nickname} ({self.form_label()})" if ind.nickname else self.form_label()
+            text = f"{name} {ind.gender_symbol()} Lv{self.level}{' ✨' if ind.shiny else ''}".replace("  ", " ")
+        if self.terastallized:
+            text += f" 💎{self.tera_type}"
+        return text
+
+    def stone(self) -> Optional[dict]:
+        """Mega Stone / Primal Orb data if it's holding the one for its species."""
+        if not self.item:
+            return None
+        data = default_item_lookup(self.item)
+        if data.get("mega_species") and data.get("mega_base") == self.individual.species.name:
+            return data
+        return None
+
+    def z_type(self) -> Optional[str]:
+        return default_item_lookup(self.item).get("z_type") if self.item else None
+
+    def change_form(self, species_id: str) -> bool:
+        new = classes.Species.load_index(species_id)
+        if new is None:
+            return False
+        shadow = copy.copy(self.individual)
+        shadow.species = new
+        raw = shadow.get_stats(self.level)
+        stats = {classes.SD_KEY[k]: v for k, v in raw.items()}
+        stats["hp"] = self.stats["hp"]  # forms keep their HP
+        self.stats = stats
+        self.form = new
+        self.ability = new.data.get("abilities", {}).get("0", self.ability)
+        self.original_types = list(new.types)
+        if not self.terastallized:
+            self.types = list(new.types)
+        return True
 
     @property
     def fainted(self) -> bool:
@@ -229,6 +338,7 @@ class Side:
         self.active_index = next((i for i, m in enumerate(self.mons) if not m.fainted), 0)
         self.needs_switch = False
         self.escape_attempts = 0
+        self.gimmicks_used: set = set()
 
     @property
     def active(self) -> BattleMon:
@@ -273,8 +383,8 @@ class BattleEngine:
     def start(self) -> List[str]:
         out: List[str] = []
         for idx, side in enumerate(self.sides):
-            out.append(f"{side.name} sent out {side.active.individual.display()}!" if not side.is_ai or self.battle_type != "wild"
-                       else f"A wild {side.active.individual.display()} appeared!")
+            out.append(f"{side.name} sent out {side.active.display()}!" if not side.is_ai or self.battle_type != "wild"
+                       else f"A wild {side.active.display()} appeared!")
         for idx in self._speed_order():
             out.extend(self._on_switch_in(idx))
         out.extend(self._all_item_triggers())
@@ -300,6 +410,10 @@ class BattleEngine:
         out: List[str] = []
         mon = self.sides[side_idx].active
         foe = self.sides[1 - side_idx].active
+        stone = mon.stone()
+        if stone and mon.gimmick is None and stone["mega_species"].endswith("primal") and mon.change_form(stone["mega_species"]):
+            mon.gimmick = "primal"
+            out.append(f"✨ {mon.name}'s Primal Reversion! It reverted to its primal form!")
         if mon.ability == "Intimidate" and not foe.fainted:
             out.append(f"{mon.name}'s Intimidate cuts {foe.name}'s Attack!")
             out.extend(self._apply_boosts(foe, {"atk": -1}, source=mon))
@@ -342,6 +456,59 @@ class BattleEngine:
             moves = [m for m in moves if m["category"] != "Status"]
         return moves
 
+    # -------------------------------------------------------------- gimmicks
+    def gimmick_options(self, side_idx: int) -> List[str]:
+        """Gimmicks the active Pokémon could use this turn."""
+        side = self.sides[side_idx]
+        mon = side.active
+        if mon.fainted or mon.gimmick is not None or (self.battle_type == "wild" and side.is_ai):
+            return []
+        out = []
+        stone = mon.stone()
+        if "mega" not in side.gimmicks_used and stone and not stone["mega_species"].endswith("primal"):
+            out.append("mega")
+        ztype = mon.z_type()
+        if "z" not in side.gimmicks_used and ztype and any(
+                m["type"] == ztype and m["category"] != "Status" for m in self.usable_moves(side_idx)):
+            out.append("z")
+        if "tera" not in side.gimmicks_used:
+            out.append("tera")
+        return out
+
+    def z_moves(self, side_idx: int) -> List[str]:
+        """Ids of the moves that can become Z-Moves right now."""
+        ztype = self.sides[side_idx].active.z_type()
+        return [m["id"] for m in self.usable_moves(side_idx) if m["type"] == ztype and m["category"] != "Status"]
+
+    def _mega_or_tera(self, idx: int, kind: str) -> List[str]:
+        side = self.sides[idx]
+        mon = side.active
+        if kind not in self.gimmick_options(idx):
+            return []
+        side.gimmicks_used.add(kind)
+        mon.gimmick = kind
+        if kind == "mega":
+            stone = mon.stone()
+            mon.change_form(stone["mega_species"])
+            out = [f"🧬 {mon.name}'s {stone['name']} is reacting to {side.name}'s Mega Ring!",
+                   f"{mon.name} has Mega Evolved into **{mon.form_label()}**!"]
+            out.extend(self._on_switch_in(idx))
+            return out
+        mon.terastallized = True
+        mon.types = [mon.tera_type]
+        return [f"💎 {mon.name} Terastallized into the **{mon.tera_type}** type!"]
+
+    def stab(self, user: BattleMon, move_type: str) -> float:
+        adaptability = user.ability == "Adaptability"
+        native = move_type in user.original_types
+        if user.terastallized and move_type == user.tera_type:
+            if native:
+                return 2.25 if adaptability else 2.0
+            return 2.0 if adaptability else 1.5
+        if native:
+            return 2.0 if adaptability else 1.5
+        return 1.0
+
     # ------------------------------------------------------------------- AI
     def choose_ai_action(self, side_idx: int) -> Action:
         locked = self.locked_action(side_idx)
@@ -357,7 +524,21 @@ class BattleEngine:
             score = self._estimate_move_value(me, foe, move)
             scored.append((score * random.uniform(0.85, 1.15), move))
         scored.sort(key=lambda e: e[0], reverse=True)
-        return Action("move", move_id=scored[0][1]["id"])
+        best = scored[0][1]
+        options = self.gimmick_options(side_idx)
+        gimmick = None
+        if "mega" in options:
+            gimmick = "mega"
+        elif "z" in options and foe.hp * 5 > foe.max_hp * 2:
+            ztype = me.z_type()
+            z_choices = [m for m in self.usable_moves(side_idx) if m["type"] == ztype and m["category"] != "Status"]
+            if z_choices:
+                best_z = max(z_choices, key=lambda m: self._estimate_move_value(me, foe, z_move(m)))
+                if self._estimate_move_value(me, foe, z_move(best_z)) > 1.3 * self._estimate_move_value(me, foe, best):
+                    best, gimmick = best_z, "z"
+        elif "tera" in options and len(self.sides[side_idx].alive()) == 1:
+            gimmick = "tera"
+        return Action("move", move_id=best["id"], gimmick=gimmick)
 
     def _estimate_move_value(self, me: BattleMon, foe: BattleMon, move: dict) -> float:
         if move["category"] == "Status":
@@ -386,7 +567,7 @@ class BattleEngine:
             eff = 0
         if move["type"] == "Ground" and foe.held == "airballoon":
             eff = 0
-        stab = 1.5 if move["type"] in me.types else 1.0
+        stab = self.stab(me, move["type"])
         atk = me.stats["atk"] if move["category"] == "Physical" else me.stats["spa"]
         acc = 100 if move.get("accuracy") is True else move.get("accuracy", 100)
         if move.get("flags") and "charge" in move["flags"] and self.weather != "sun":
@@ -441,6 +622,11 @@ class BattleEngine:
                 pri = move.get("priority", 0) if move else 0
             return (pri, quick.get(idx, False), self.effective_speed(self.sides[idx].active), random.random())
 
+        for idx in self._speed_order():
+            action = actions.get(idx)
+            if action and action.kind == "move" and action.gimmick in ("mega", "tera"):
+                out.extend(self._mega_or_tera(idx, action.gimmick))
+
         quick = {}
         for idx, action in actions.items():
             mon = self.sides[idx].active
@@ -461,7 +647,7 @@ class BattleEngine:
             elif action.kind == "move":
                 if side.active.fainted or side.needs_switch:
                     continue
-                out.extend(self._use_move(idx, action.move_id))
+                out.extend(self._use_move(idx, action.move_id, z=action.gimmick == "z"))
             out.extend(self._all_item_triggers())
             self._check_faints(out)
         if not self.finished:
@@ -494,7 +680,7 @@ class BattleEngine:
         out = [f"{side.name} withdrew {side.active.name}!"]
         side.active.reset_volatiles()
         side.active_index = slot
-        out.append(f"{side.name} sent out {side.active.individual.display()}!")
+        out.append(f"{side.name} sent out {side.active.display()}!")
         out.extend(self._on_switch_in(idx))
         self._mark_faced()
         return out
@@ -550,7 +736,7 @@ class BattleEngine:
         return out
 
     # ------------------------------------------------------------ move usage
-    def _use_move(self, idx: int, move_id: Optional[str]) -> List[str]:
+    def _use_move(self, idx: int, move_id: Optional[str], z: bool = False) -> List[str]:
         out: List[str] = []
         user = self.sides[idx].active
         foe_side = self.sides[1 - idx]
@@ -613,6 +799,14 @@ class BattleEngine:
             if user.held in CHOICE_ITEMS and not user.choice_lock and move["id"] != "struggle":
                 user.choice_lock = move["id"]
 
+        # Z-Move
+        if (z and "z" not in self.sides[idx].gimmicks_used and user.gimmick is None
+                and move["category"] != "Status" and move["type"] == user.z_type()):
+            self.sides[idx].gimmicks_used.add("z")
+            user.gimmick = "z"
+            out.append(f"💠 {user.name} surrounds itself with its Z-Power!")
+            move = z_move(move)
+
         # Two-turn moves
         flags = move.get("flags", [])
         if "charge" in flags and not charging_turn_two:
@@ -645,7 +839,10 @@ class BattleEngine:
         if not targets_self:
             if foe.fainted:
                 return out + ["But there was no target..."]
-            if foe.protect and "protect" in flags:
+            if foe.protect and move.get("isZ"):
+                move = dict(move, zprotect=True)
+                out.append(f"{foe.name} couldn't fully protect itself!")
+            elif foe.protect and "protect" in flags:
                 return out + [f"{foe.name} protected itself!"]
             if not self._accuracy_check(user, foe, move):
                 return out + [f"{foe.name} avoided the attack!" if move["category"] != "Status" else "But it missed!"]
@@ -868,6 +1065,9 @@ class BattleEngine:
         power = self._variable_power(user, foe, move, power)
         if power <= 0:
             return 0, False
+        if (user.terastallized and move["type"] == user.tera_type and power < 60
+                and not move.get("multihit") and move.get("priority", 0) <= 0):
+            power = 60
         flags = move.get("flags", [])
         if user.ability == "Technician" and power <= 60:
             power *= 1.5
@@ -964,8 +1164,7 @@ class BattleEngine:
         if crit:
             dmg *= 2.25 if user.ability == "Sniper" else 1.5
         dmg = math.floor(dmg * random.randint(85, 100) / 100)
-        if move["type"] in user.types:
-            dmg = math.floor(dmg * (2 if user.ability == "Adaptability" else 1.5))
+        dmg = math.floor(dmg * self.stab(user, move["type"]))
         dmg = math.floor(dmg * eff)
         if user.status == "brn" and physical and user.ability != "Guts" and move["id"] != "facade":
             dmg = math.floor(dmg * 0.5)
@@ -983,6 +1182,8 @@ class BattleEngine:
             dmg = math.floor(dmg * 1.2)
         if user.held == "lifeorb":
             dmg = math.floor(dmg * 1.3)
+        if move.get("zprotect"):
+            dmg = math.floor(dmg / 4)
         return max(1, int(dmg)), crit
 
     def _variable_power(self, user: BattleMon, foe: BattleMon, move: dict, power: float) -> float:
@@ -1002,13 +1203,13 @@ class BattleEngine:
                     return bp
             return 20
         if mid in ("lowkick", "grassknot"):
-            w = foe.individual.species.data.get("weightkg", 10)
+            w = foe.species.data.get("weightkg", 10)
             for limit, bp in ((200, 120), (100, 100), (50, 80), (25, 60), (10, 40)):
                 if w >= limit:
                     return bp
             return 20
         if mid in ("heavyslam", "heatcrash"):
-            ratio = user.individual.species.data.get("weightkg", 1) / max(0.1, foe.individual.species.data.get("weightkg", 1))
+            ratio = user.species.data.get("weightkg", 1) / max(0.1, foe.species.data.get("weightkg", 1))
             for limit, bp in ((5, 120), (4, 100), (3, 80), (2, 60)):
                 if ratio >= limit:
                     return bp
@@ -1136,7 +1337,8 @@ class BattleEngine:
             user.hp, foe.hp = min(user.max_hp, avg), min(foe.max_hp, avg)
             return ["The battlers shared their pain!"]
         if mid in ("trick", "switcheroo"):
-            if (not user.item and not foe.item) or foe.ability in UNREMOVABLE_ABILITIES:
+            if ((not user.item and not foe.item) or foe.ability in UNREMOVABLE_ABILITIES
+                    or _fixed_item(user.item) or _fixed_item(foe.item)):
                 return ["But it failed!"]
             user.item, foe.item = foe.item, user.item
             user.choice_lock = None
@@ -1266,7 +1468,7 @@ class BattleEngine:
 
     @staticmethod
     def _removable_item(mon: BattleMon) -> bool:
-        return bool(mon.item) and mon.ability not in UNREMOVABLE_ABILITIES
+        return bool(mon.item) and mon.ability not in UNREMOVABLE_ABILITIES and not _fixed_item(mon.item)
 
     def _after_hit_items(self, user: BattleMon, foe: BattleMon, move: dict, total: int) -> List[str]:
         out: List[str] = []

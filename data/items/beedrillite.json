@@ -1,0 +1,8 @@
+{
+  "name": "Beedrillite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Beedrill: lets it Mega Evolve into Mega Beedrill once per battle.",
+  "mega_species": "beedrillmega",
+  "mega_base": "Beedrill"
+}

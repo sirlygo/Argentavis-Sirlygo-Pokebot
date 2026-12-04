@@ -1,0 +1,8 @@
+{
+  "name": "Audinite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Audino: lets it Mega Evolve into Mega Audino once per battle.",
+  "mega_species": "audinomega",
+  "mega_base": "Audino"
+}

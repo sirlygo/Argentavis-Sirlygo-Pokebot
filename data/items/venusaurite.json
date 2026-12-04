@@ -1,0 +1,8 @@
+{
+  "name": "Venusaurite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Venusaur: lets it Mega Evolve into Mega Venusaur once per battle.",
+  "mega_species": "venusaurmega",
+  "mega_base": "Venusaur"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Blazikenite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Blaziken: lets it Mega Evolve into Mega Blaziken once per battle.",
+  "mega_species": "blazikenmega",
+  "mega_base": "Blaziken"
+}

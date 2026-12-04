@@ -12,15 +12,16 @@ from db import ITEMS
 This module handles inventory and shop system.
 
 Every JSON file in data/items/ is an item. Items have a name, price,
-description and category (ball, medicine, held, berry, evolution) plus
+description and category (ball, medicine, held, berry, evolution, mega,
+zcrystal) plus
 effect fields: catch_rate (balls), battle_heal / cures_status (medicine).
 Held items and berries are given to a Pokémon with /hold; their battle
 effects are in battle_engine.py.
 """
 
-CATEGORY_ORDER = ("ball", "medicine", "held", "berry", "evolution")
+CATEGORY_ORDER = ("ball", "medicine", "held", "berry", "evolution", "mega", "zcrystal")
 CATEGORY_NAMES = {"ball": "Poké Balls", "medicine": "Medicine", "held": "Held Items", "berry": "Berries",
-                  "evolution": "Evolution Items"}
+                  "evolution": "Evolution Items", "mega": "Mega Stones", "zcrystal": "Z-Crystals & Tera"}
 
 
 def _to_id(text: str) -> str:

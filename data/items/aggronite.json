@@ -1,0 +1,8 @@
+{
+  "name": "Aggronite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Aggron: lets it Mega Evolve into Mega Aggron once per battle.",
+  "mega_species": "aggronmega",
+  "mega_base": "Aggron"
+}

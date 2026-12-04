@@ -1,0 +1,7 @@
+{
+  "name": "Fightinium Z",
+  "price": 1500,
+  "category": "zcrystal",
+  "z_type": "Fighting",
+  "description": "Held item: once per battle, turns a damaging Fighting-type move into a powerful Z-Move."
+}

@@ -1,0 +1,7 @@
+{
+  "name": "Electrium Z",
+  "price": 1500,
+  "category": "zcrystal",
+  "z_type": "Electric",
+  "description": "Held item: once per battle, turns a damaging Electric-type move into a powerful Z-Move."
+}

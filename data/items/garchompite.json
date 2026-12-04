@@ -1,0 +1,8 @@
+{
+  "name": "Garchompite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Garchomp: lets it Mega Evolve into Mega Garchomp once per battle.",
+  "mega_species": "garchompmega",
+  "mega_base": "Garchomp"
+}

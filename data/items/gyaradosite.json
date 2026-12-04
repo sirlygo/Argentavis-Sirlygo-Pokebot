@@ -1,0 +1,8 @@
+{
+  "name": "Gyaradosite",
+  "price": 2000,
+  "category": "mega",
+  "description": "Held by Gyarados: lets it Mega Evolve into Mega Gyarados once per battle.",
+  "mega_species": "gyaradosmega",
+  "mega_base": "Gyarados"
+}
