@@ -2,8 +2,9 @@
 Mew Pokébot entry point.
 
 All interaction happens through slash commands (slash_commands.py) and
-buttons. Plain chat messages are only used to award BP and roll for wild
-Pokémon spawns, so the privileged Message Content intent isn't needed.
+buttons. Plain chat messages are only used to award BP and (on servers that
+use chat spawns instead of timed spawns) roll for wild Pokémon, so the
+privileged Message Content intent isn't needed.
 
 Battles, wild Pokémon, challenges and trades are saved as they change, so
 their buttons keep working after a restart (persist.py).
@@ -46,6 +47,7 @@ class MewBot(discord.Client):
         self.timer_task = None
         self.sweep_task = None
         self.board_task = None
+        self.spawn_task = None
 
     async def setup_hook(self) -> None:
         db.connection()
@@ -55,6 +57,7 @@ class MewBot(discord.Client):
         self.timer_task = asyncio.create_task(at.iterate_timers())
         self.sweep_task = asyncio.create_task(self._sweep_after_ready())
         self.board_task = asyncio.create_task(board.update_loop(self))
+        self.spawn_task = asyncio.create_task(encounters.timed_loop(self))
         dev_guild = os.environ.get("DEV_GUILD")
         if dev_guild and dev_guild.isdigit():
             guild = discord.Object(id=int(dev_guild))
@@ -135,8 +138,10 @@ async def on_message(message: discord.Message):
     if bp:
         users.adjust_bp(message.author.id, bp)
     quests.record(message.author.id, "chat")
+    encounters.note_chat(message.guild.id, message.channel.id)
 
-    if random.random() <= guild_config.spawn_probability(message.guild.id) and \
+    # Chat spawns. Servers on timed spawns have a probability of 0 here: encounters.timed_loop spawns for them.
+    if random.random() < guild_config.spawn_probability(message.guild.id) and \
             encounters.cooldown_ready(message.guild.id):
         channel = encounters.pick_spawn_channel(message.guild, message.channel)
         encounters.mark_spawned(message.guild.id)

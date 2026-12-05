@@ -36,7 +36,7 @@ DEFAULT_NAMES = {
     "auction": "💰 auction-house",
 }
 CHANNELS = {
-    "wild": "🌿 Wild Pokémon appear here as people chat. Battle them or throw a Poké Ball!",
+    "wild": "🌿 Wild Pokémon appear here every so often. Battle them or throw a Poké Ball!",
     "arena": "⚔️ Trainer battles happen here. Challenge someone with /battle.",
     "center": "🏥 Use Mew's commands here: /dex, /summary, /party, /shop, /help…",
     "gym": "🏟️ Gym Leader and Elite Four battles happen here. Start one with /gym challenge.",
@@ -65,7 +65,7 @@ PAGES = {
 }
 PAGE_HELP = {
     "channels": "Pick where wild Pokémon spawn and where battles happen, or press **Quick Setup** to create channels.",
-    "spawns": "How often Pokémon appear, the minimum gap between spawns, who gets pinged for rare ones, "
+    "spawns": "How often Pokémon appear (on a timer, or by chance when people chat), the minimum gap between spawns, who gets pinged for rare ones, "
               "and your time zone for day/night spawns.",
     "biomes": "Give each spawn channel a biome: matching types appear much more often there.",
     "rewards": "BP earned per message, and whether this server shares profiles with other servers.",
@@ -189,7 +189,8 @@ def dashboard_embed(guild: discord.Guild, note: str = "", page: str = "channels"
         return f"{'✅' if done else '➖'} **{title}** — {value}"
 
     em.add_field(name="Checklist", inline=False, value="\n".join([
-        line(bool(spawn_list), "Spawn channels", ", ".join(spawn_list) if spawn_list else "anywhere people chat"),
+        line(bool(spawn_list), "Spawn channels", ", ".join(spawn_list) if spawn_list
+             else "wherever people chatted last"),
         line(bool(arena), "Battle channel", arena or "wherever `/battle` is used"),
         line(rate != "off", "Spawn rate", guild_config.SPAWN_RATE_LABELS.get(rate, "Normal")),
         line(True, "Spawn cooldown", guild_config.SPAWN_COOLDOWNS.get(config.get("spawn_cooldown", 0), "Custom")),
@@ -313,7 +314,7 @@ class SetupDashboard(AdminView):
 
     def _build_spawns(self, config: dict) -> None:
         self.rate_select = discord.ui.Select(
-            placeholder="🎲 Spawn rate", row=1,
+            placeholder="🎲 Spawn rate (timed, or a chance per chat message)", row=1,
             options=[discord.SelectOption(label=label, value=key, default=key == config.get("spawn_rate"))
                      for key, label in guild_config.SPAWN_RATE_LABELS.items()])
         self.rate_select.callback = self._spawn_rate

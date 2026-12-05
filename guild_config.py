@@ -14,8 +14,19 @@ import db
 
 LEGACY_GUILD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "guilds")
 
+# Timed spawns: a wild Pokémon appears on its own about this often (seconds), whether or not anyone chats.
+# The real gap is random, between half and one and a half times this.
+TIMED_SPAWNS = {
+    "timed_5": 5 * 60,
+    "timed_10": 10 * 60,
+    "timed_15": 15 * 60,
+    "timed_30": 30 * 60,
+    "timed_60": 60 * 60,
+}
+# Chat spawns: each message has this chance to make a wild Pokémon appear.
 SPAWN_RATES = {
     "off": 0.0,
+    **{key: 0.0 for key in TIMED_SPAWNS},
     "rare": 0.01,
     "normal": 0.02,
     "frequent": 0.05,
@@ -23,6 +34,11 @@ SPAWN_RATES = {
 }
 SPAWN_RATE_LABELS = {
     "off": "Off",
+    "timed_5": "Timed: about every 5 minutes",
+    "timed_10": "Timed: about every 10 minutes",
+    "timed_15": "Timed: about every 15 minutes",
+    "timed_30": "Timed: about every 30 minutes",
+    "timed_60": "Timed: about every hour",
     "rare": "Rare (1% per message)",
     "normal": "Normal (2% per message)",
     "frequent": "Frequent (5% per message)",
@@ -35,7 +51,7 @@ BP_PER_MESSAGE = (0, 1, 2, 3, 5, 10)
 DEFAULTS = {
     "spawn_channels": [],     # where wild Pokémon appear; empty = wherever people chat
     "battle_channel": None,   # where trainer battles are posted; None = where /battle was used
-    "spawn_rate": "normal",
+    "spawn_rate": "timed_10",  # a key of SPAWN_RATE_LABELS: timed spawns or a chance per chat message
     "spawn_cooldown": 0,      # minimum seconds between two spawns
     "bp_per_message": 1,
     "ping_role": None,        # role pinged when a shiny or legendary appears
@@ -104,7 +120,15 @@ def clear_cache() -> None:
 
 
 def spawn_probability(guild_id: Optional[int]) -> float:
+    """Chance that one chat message makes a wild Pokémon appear (0 when spawns are timed or off)."""
     return SPAWN_RATES.get(get(guild_id).get("spawn_rate", "normal"), 0.02)
+
+
+def timed_interval(guild_id: Optional[int]) -> Optional[int]:
+    """Average seconds between timed spawns, or None when this server spawns on chat (or not at all)."""
+    if guild_id is None:
+        return None
+    return TIMED_SPAWNS.get(get(guild_id).get("spawn_rate", "normal"))
 
 
 def channel_biome(guild_id: Optional[int], channel_id: Optional[int]) -> str:

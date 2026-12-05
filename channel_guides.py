@@ -51,7 +51,7 @@ def welcome(links: Dict[str, str]) -> discord.Embed:
         title="🌴 Welcome to your Pokémon adventure!",
         color=RED,
         description=(
-            f"Wild Pokémon appear in {spawn} as people chat, and chatting earns you **BP** to spend in the shop.\n\n"
+            f"Wild Pokémon appear in {spawn} every so often, and chatting earns you **BP** to spend in the shop.\n\n"
             "**Getting started**\n"
             "1. `/profile` to make your trainer card (you get 5 Poké Balls)\n"
             "2. Catch a wild Pokémon with the ball buttons, or battle it first to weaken it\n"
@@ -71,7 +71,7 @@ def wild(links: Dict[str, str]) -> discord.Embed:
         title="🌿 Wild Pokémon appear here!",
         color=GREEN,
         description=(
-            "Keep chatting: every message has a chance to make a wild Pokémon appear.\n\n"
+            "Wild Pokémon turn up here at random every so often, so check back!\n\n"
             "**When one shows up**\n"
             "⚔️ **Battle** it with your party to weaken it first (easier to catch)\n"
             "🔴 **Poké Ball** · 🔵 **Great Ball** · 🟡 **Ultra Ball** to throw one straight away\n"

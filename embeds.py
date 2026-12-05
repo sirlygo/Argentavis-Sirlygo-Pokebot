@@ -54,7 +54,7 @@ def _trim(text: str, limit: int = 1024) -> str:
 ############################
 
 def help():
-    desc = "Wild Pokémon appear as people chat. Catch them, fill your Pokédex, and battle other trainers! Chatting earns BP."
+    desc = "Wild Pokémon appear every so often. Catch them, fill your Pokédex, and battle other trainers! Chatting earns BP."
     em = discord.Embed(title="Mew Pokébot", description=desc, color=0xA0A1B0)
     em.set_thumbnail(url="https://i.pinimg.com/originals/05/51/f5/0551f506725ac1deeaa85d46f8b9a5fd.jpg")
     em.add_field(

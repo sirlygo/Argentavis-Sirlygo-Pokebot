@@ -4,9 +4,13 @@ Wild Pokémon encounters.
 A wild Pokémon is a message with Battle / Poké Ball / Great Ball / Ultra
 Ball buttons. It is saved to the database (persist.py), so the buttons keep
 working after a restart, and it runs away after FLEE_AFTER seconds.
+
+Wild Pokémon appear either on a timer (timed_loop, the default) or by chance
+when someone chats (main.on_message), depending on the server's spawn rate.
 """
 from __future__ import annotations
 
+import asyncio
 import random
 import time
 from typing import Dict, Optional
@@ -30,8 +34,12 @@ from views import ScopedView, ephemeral
 FLEE_AFTER = 10 * 60  # seconds before an untouched wild Pokémon runs away
 KIND = "encounter"
 
+TIMED_TICK = 20  # seconds between checks of the timed spawner
+
 LIVE: Dict[int, "EncounterView"] = {}       # message id -> view
 _last_spawn: Dict[int, float] = {}          # guild id -> time of the last natural spawn
+_next_timed: Dict[int, float] = {}          # guild id -> when the next timed spawn is due
+_last_chat: Dict[int, int] = {}             # guild id -> channel id of the latest chat message
 
 
 def pick_spawn_channel(guild: discord.Guild, fallback):
@@ -42,6 +50,65 @@ def pick_spawn_channel(guild: discord.Guild, fallback):
     channels = [guild.get_channel(cid) for cid in config.get("spawn_channels", [])]
     channels = [c for c in channels if c is not None]
     return random.choice(channels) if channels else fallback
+
+
+def note_chat(guild_id: Optional[int], channel_id: Optional[int]) -> None:
+    """Remember where people last chatted: timed spawns go there if no spawn channels are set."""
+    if guild_id is not None and channel_id is not None:
+        _last_chat[guild_id] = channel_id
+
+
+def _busy_channels() -> set:
+    """Channels that still have a wild Pokémon waiting to be caught."""
+    return {getattr(getattr(v.message, "channel", None), "id", None) for v in LIVE.values() if not v.done}
+
+
+def _schedule_timed(guild_id: int, interval: int, now: float) -> None:
+    _next_timed[guild_id] = now + interval * random.uniform(0.5, 1.5)
+
+
+async def timed_spawn(guild: discord.Guild, now: Optional[float] = None):
+    """Spawn a wild Pokémon in this server if its timed spawn is due. Returns the message, or None.
+
+    The Pokémon goes to a random spawn channel that doesn't already have one waiting, so a quiet
+    server doesn't fill up with Pokémon nobody is catching. With no spawn channels set, it goes to
+    the channel people chatted in last.
+    """
+    now = time.time() if now is None else now
+    interval = guild_config.timed_interval(guild.id)
+    if not interval:
+        _next_timed.pop(guild.id, None)
+        return None
+    due = _next_timed.get(guild.id)
+    if due is None:  # just started, or timed spawns were just turned on
+        _schedule_timed(guild.id, interval, now)
+        return None
+    if now < due or not cooldown_ready(guild.id, now):
+        return None
+    _schedule_timed(guild.id, interval, now)
+    config = guild_config.get(guild.id)
+    channels = [guild.get_channel(cid) for cid in config.get("spawn_channels", [])]
+    if not config.get("spawn_channels"):
+        channels = [guild.get_channel(_last_chat.get(guild.id) or 0)]
+    busy = _busy_channels()
+    channels = [c for c in channels if c is not None and c.id not in busy]
+    if not channels:
+        return None
+    channel = random.choice(channels)
+    mark_spawned(guild.id, now)
+    with db.scoped(db.scope_for_guild(guild.id)):
+        return await new_encounter(channel)
+
+
+async def timed_loop(client: discord.Client) -> None:
+    await client.wait_until_ready()
+    while not client.is_closed():
+        for guild in list(client.guilds):
+            try:
+                await timed_spawn(guild)
+            except Exception as error:  # one server's problem shouldn't stop the others
+                print(f"Timed spawn failed in {guild.id}: {error!r}")
+        await asyncio.sleep(TIMED_TICK)
 
 
 def cooldown_ready(guild_id: Optional[int], now: Optional[float] = None) -> bool:

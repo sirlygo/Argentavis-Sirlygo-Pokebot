@@ -44,6 +44,8 @@ def fresh_state(tmp_path, monkeypatch):
     battle._SPRITE_MISSES.clear()
     encounters.LIVE.clear()
     encounters._last_spawn.clear()
+    encounters._next_timed.clear()
+    encounters._last_chat.clear()
     persist._TRACKED.clear()
     action_timers.active_timers.clear()
     db.set_scope(db.GLOBAL_SCOPE)
