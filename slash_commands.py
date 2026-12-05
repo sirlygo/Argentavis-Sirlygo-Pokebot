@@ -27,6 +27,7 @@ import quests
 import ranked
 import setup_dashboard
 import spawns
+import starters
 import trade
 import users
 from views import ScopedView
@@ -104,6 +105,21 @@ async def species_autocomplete(interaction: discord.Interaction, current: str):
         data = dex.get_species(int(current))
         return [app_commands.Choice(name=f"#{int(current)} {data['name']}", value=data["name"])] if data else []
     return _autocomplete(_SPECIES_NAMES, current)
+
+
+def _seen_numbers(uid: int) -> set:
+    return set(db.USERS[uid].get("dex_seen", [])) if uid in db.USERS else set()
+
+
+async def seen_species_autocomplete(interaction: discord.Interaction, current: str):
+    """Only Pokémon this trainer has come across, so the Pokédex doesn't spoil the rest."""
+    seen = _seen_numbers(interaction.user.id)
+    if current.strip().isdigit():
+        data = dex.get_species(int(current))
+        known = data and int(current) in seen
+        return [app_commands.Choice(name=f"#{int(current)} {data['name']}", value=data["name"])] if known else []
+    names = [s["name"] for s in dex.species_data().values() if s.get("num") in seen]
+    return _autocomplete(sorted(names), current)
 
 
 async def move_autocomplete(interaction: discord.Interaction, current: str):
@@ -270,14 +286,26 @@ def register(tree: app_commands.CommandTree) -> None:
             await send(interaction, content="Bots don't have trainer cards.", ephemeral=True)
             return
         new = users.register(target) and target == interaction.user
-        await send(interaction, content="Welcome to the community! You got 5 Poké Balls." if new else None,
-                   embed=embeds.profile(target))
+        content = "Welcome to the community! You got 5 Poké Balls." if new else None
+        if target == interaction.user and starters.can_choose(target.id):
+            content = (content + " " if content else "") + "Choose your first partner Pokémon with `/starter`!"
+        await send(interaction, content=content, embed=embeds.profile(target))
+
+    @tree.command(name="starter", description="Choose your first partner Pokémon (any starter from any region)")
+    async def starter_cmd(interaction: discord.Interaction):
+        users.register(interaction.user)
+        if not starters.can_choose(interaction.user.id):
+            await send(interaction, ephemeral=True, content=(
+                "You've already started your adventure! Starters are for trainers with no Pokémon yet."))
+            return
+        await send(interaction, embed=starters.region_embed("kanto"), view=starters.StarterView(interaction.user),
+                   ephemeral=True)
 
     # -- Pokédex ---------------------------------------------------------
     @tree.command(name="dex", description="Look up a Pokédex entry, or see your Pokédex progress")
     @app_commands.describe(pokemon="Name or National Dex number (leave empty for your progress)",
                            shiny="Show the shiny sprite")
-    @app_commands.autocomplete(pokemon=species_autocomplete)
+    @app_commands.autocomplete(pokemon=seen_species_autocomplete)
     async def dex_cmd(interaction: discord.Interaction, pokemon: Optional[str] = None, shiny: bool = False):
         if not pokemon:
             await dex_view.open_dex(interaction)
@@ -291,9 +319,15 @@ def register(tree: app_commands.CommandTree) -> None:
         else:
             data, suggestions = dex.search_species(pokemon)
             species = classes.Species.load_index(data["id"]) if data else None
-            if species is None:
+            seen = _seen_numbers(interaction.user.id)
+            if species is None or species.pokedex_number not in seen:
+                # Same answer for unseen and made-up names, and only seen names as hints: no spoilers.
+                known = {s["name"] for s in dex.species_data().values() if s.get("num") in seen}
+                suggestions = [s for s in suggestions if s in known]
                 hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
-                await send(interaction, content=f"I couldn't find a Pokémon called \"{pokemon}\".{hint}", ephemeral=True)
+                await send(interaction, ephemeral=True, content=(
+                    f"There's no Pokémon called \"{pokemon}\" in your Pokédex yet.{hint}\n"
+                    "Pokémon appear in your Pokédex once you've come across them in the wild or in battle."))
                 return
         await dex_view.open_dex(interaction, species, shiny)
 
@@ -326,11 +360,18 @@ def register(tree: app_commands.CommandTree) -> None:
     @tree.command(name="type", description="Type matchups for a type, two types, or a Pokémon")
     @app_commands.describe(type1="A type", type2="Optional second type", pokemon="Or: a Pokémon's typing")
     @app_commands.choices(type1=TYPE_CHOICES, type2=TYPE_CHOICES)
-    @app_commands.autocomplete(pokemon=species_autocomplete)
+    @app_commands.autocomplete(pokemon=seen_species_autocomplete)
     async def type_cmd(interaction: discord.Interaction, type1: Optional[app_commands.Choice[str]] = None,
                        type2: Optional[app_commands.Choice[str]] = None, pokemon: Optional[str] = None):
         if pokemon:
             data, suggestions = dex.search_species(pokemon)
+            seen = _seen_numbers(interaction.user.id)
+            if data and data.get("num") not in seen:
+                await send(interaction, ephemeral=True,
+                           content="You haven't come across that Pokémon yet, so its typing is a mystery!")
+                return
+            suggestions = [s for s in suggestions
+                           if s in {d["name"] for d in dex.species_data().values() if d.get("num") in seen}]
             if not data:
                 hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
                 await send(interaction, content=f"I don't know that Pokémon.{hint}", ephemeral=True)

@@ -98,17 +98,12 @@ def forms_of(species) -> List:
     return list(found.values())
 
 
-def dex_state(viewer_id: int, number: int) -> str:
-    if viewer_id in USERS:
-        user = USERS[viewer_id]
-        if number in user.get("dex_caught", []):
-            return "caught"
-        if number in user.get("dex_seen", []):
-            return "seen"
-    return "unseen"
+dex_state = embeds.dex_state  # "caught", "seen" or "unseen"
 
 
 def entry_for(species, viewer_id: int, shiny: bool) -> dict:
+    """What the device shows. Its renderer hides everything but the number for unseen Pokémon, and
+    everything but name, picture and types until caught."""
     d = species.data
     abilities = [name + (" (Hidden)" if slot == "H" else "")
                  for slot, name in ((s, d.get("abilities", {}).get(s)) for s in ("0", "1", "H", "S")) if name]
@@ -125,7 +120,9 @@ def entry_for(species, viewer_id: int, shiny: bool) -> dict:
         "ev": ", ".join(f"{v} {dex.STAT_NAMES[k]}" for k, v in ev.items()) or "—",
         "growth": species.growth_rate.replace("-", " ").title(),
         "eggs": ", ".join(d.get("eggGroups", [])) or "—", "tier": tier,
-        "chain": evolution_chain(species), "matchups": dex.defensive_matchups(species.types),
+        "chain": [dict(stage, state=dex_state(viewer_id, stage["species"].pokedex_number))
+                  for stage in evolution_chain(species)],
+        "matchups": dex.defensive_matchups(species.types),
         "state": dex_state(viewer_id, species.pokedex_number), "shiny": shiny,
     }
 
@@ -155,9 +152,9 @@ class DexView(ScopedView):
         if self.species is None:
             return await asyncio.to_thread(dex_render.render_progress, progress_for(self.member))
         entry = entry_for(self.species, self.member.id, self.shiny)
-        wanted = {self.species.id: self.species}
-        if self.page == "evolution":
-            wanted.update({s["id"]: s["species"] for s in entry["chain"][:9]})
+        wanted = {} if entry["state"] == "unseen" else {self.species.id: self.species}
+        if self.page == "evolution" and entry["state"] == "caught":
+            wanted.update({s["id"]: s["species"] for s in entry["chain"][:9] if s["state"] != "unseen"})
         pictures = await asyncio.gather(*(sprite(s, self.shiny) for s in wanted.values()))
         sprites: Dict[str, Optional[bytes]] = dict(zip(wanted, pictures))
         return await asyncio.to_thread(dex_render.render_entry, entry, self.page, sprites)
@@ -166,7 +163,8 @@ class DexView(ScopedView):
         """Rebuild the controls and return (embed, file) for the current screen."""
         self.build()
         data = await self.picture()
-        color = 0xCE242C if self.species is None else embeds._type_color(self.species.types)
+        color = 0xCE242C if self.species is None or self._state() == "unseen" \
+            else embeds._type_color(self.species.types)
         em = discord.Embed(color=color)
         em.set_image(url="attachment://pokedex.png")
         return em, discord.File(io.BytesIO(data), filename="pokedex.png")
@@ -177,10 +175,15 @@ class DexView(ScopedView):
             self._button("Open Pokédex ▶", 0, self._open, discord.ButtonStyle.primary)
             return
         number = self.species.pokedex_number
+        state = self._state()
         self._button(f"◀ #{(number - 2) % dex.MAX_DEX + 1:04d}", 0, self._previous)
         self._button(f"#{number % dex.MAX_DEX + 1:04d} ▶", 0, self._next)
+        if state == "unseen":
+            return  # nothing to look at yet
         self._button("✨ Shiny", 0, self._toggle_shiny,
                      discord.ButtonStyle.success if self.shiny else discord.ButtonStyle.secondary)
+        if state != "caught":
+            return  # the data pages, details and forms unlock once caught
         self._button("📄 All details", 0, self._details)
         for page, label in zip(dex_render.PAGES, ("Info", "Stats", "Evolution", "Types")):
             self._button(label, 1, self._page_setter(page),
@@ -198,6 +201,9 @@ class DexView(ScopedView):
 
             select.callback = choose
             self.add_item(select)
+
+    def _state(self) -> str:
+        return dex_state(self.member.id, self.species.pokedex_number)
 
     def _button(self, label: str, row: int, callback, style=discord.ButtonStyle.secondary) -> None:
         button = discord.ui.Button(label=label, style=style, row=row)
@@ -228,6 +234,8 @@ class DexView(ScopedView):
     async def _step(self, interaction: discord.Interaction, delta: int) -> None:
         number = (self.species.pokedex_number - 1 + delta) % dex.MAX_DEX + 1
         self.species = classes.Species.load_index(number) or self.species
+        if self._state() != "caught":
+            self.page = "info"  # locked pages don't carry over
         await self.redraw(interaction)
 
     async def _previous(self, interaction):

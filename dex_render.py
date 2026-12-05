@@ -248,8 +248,12 @@ def _page_evolution(image, draw, entry: dict, sprites: Dict[str, Optional[bytes]
         draw.rounded_rectangle((x + 4, y + 3, x + cell_w - 4, y + cell_h - 3), radius=10, fill=(10, 30, 26),
                                outline=GREEN if current else GRID, width=3 if current else 2)
         text_h = 54
-        _paste_sprite(image, sprites.get(stage["id"]), (x + 14, y + 7, x + cell_w - 14, y + cell_h - text_h - 4))
-        name, face = _fit(draw, stage["name"], cell_w - 20, 18)
+        known = stage.get("state", "caught") != "unseen"
+        if known:
+            _paste_sprite(image, sprites.get(stage["id"]), (x + 14, y + 7, x + cell_w - 14, y + cell_h - text_h - 4))
+        else:
+            draw.text((x + cell_w / 2, y + (cell_h - text_h) / 2), "?", font=font(48, True), fill=DIM, anchor="mm")
+        name, face = _fit(draw, stage["name"] if known else HIDDEN_NAME, cell_w - 20, 18)
         draw.text((x + cell_w / 2, y + cell_h - 44), name, font=face, fill=WHITE, anchor="mm")
         face = font(13)
         for n, line in enumerate(_wrap(draw, _short_method(stage["method"]), face, cell_w - 18, 2)):
@@ -276,23 +280,48 @@ def _page_types(draw, entry: dict) -> None:
         draw.text((709, 340), "No notable matchups.", font=font(24), fill=WHITE, anchor="mm")
 
 
+HIDDEN_NAME = "?????"
+
+
+def _page_locked(draw, entry: dict) -> None:
+    """The data screen before the Pokémon is caught: types if it's been seen, nothing if not."""
+    if entry["state"] == "unseen":
+        draw.text((709, 300), "NO DATA", font=font(40, True), fill=DIM, anchor="mm")
+        draw.text((709, 360), "You haven't come across this Pokémon yet.", font=font(22), fill=WHITE, anchor="mm")
+        draw.text((709, 392), "Battle or try to catch wild Pokémon to find it!", font=font(19), fill=DIM, anchor="mm")
+        return
+    draw.text((466, 144), "SEEN", font=font(26, True), fill=GREEN)
+    for i, name in enumerate(entry["types"]):
+        _chip(draw, 466 + i * 126, 188, name)
+    draw.text((709, 330), "🔒", font=font(46, "symbol"), fill=WHITE, anchor="mm")
+    draw.text((709, 392), f"Catch {entry['name']} to unlock", font=font(24, True), fill=WHITE, anchor="mm")
+    draw.text((709, 424), "its stats, abilities, evolutions and Pokédex entry.", font=font(19), fill=DIM, anchor="mm")
+
+
 def render_entry(entry: dict, page: str, sprites: Dict[str, Optional[bytes]]) -> bytes:
     """PNG of one Pokédex screen. `sprites` maps species id to downloaded PNG bytes."""
     image, draw = _casing()
     _left_panel(draw)
     _controls(draw)
-    _paste_sprite(image, sprites.get(entry["id"]), (66, 216, 374, 440))
+    unseen = entry["state"] == "unseen"
+    if unseen:
+        draw.text((220, 328), "?", font=font(150, True), fill=DIM, anchor="mm")
+    else:
+        _paste_sprite(image, sprites.get(entry["id"]), (66, 216, 374, 440))
     draw.rectangle((56, 446, 384, 498), fill=(8, 24, 20))
     draw.text((66, 472), f"#{entry['number']:04d}", font=font(21, True), fill=GREEN, anchor="lm")
-    name, face = _fit(draw, entry["name"], 214, 28)
+    name, face = _fit(draw, HIDDEN_NAME if unseen else entry["name"], 214, 28)
     draw.text((146, 472), name, font=face, fill=WHITE, anchor="lm")
     _ball(draw, 369, 183, 13, entry["state"] == "caught")
     state = {"caught": "CAUGHT", "seen": "SEEN"}.get(entry["state"], "NOT SEEN")
     draw.text((66, 183), state, font=font(15, True), fill=GREEN, anchor="lm")
-    if entry["shiny"]:
+    if entry["shiny"] and not unseen:
         draw.text((66, 204), "★ SHINY", font=font(15, "symbol"), fill=(255, 220, 90), anchor="lm")
 
     _screen(draw, (446, 128, 974, 556))
+    if entry["state"] != "caught":
+        _page_locked(draw, entry)
+        return _png(image)
     if page == "stats":
         _page_stats(draw, entry)
     elif page == "evolution":

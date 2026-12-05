@@ -60,7 +60,7 @@ def help():
     em.add_field(
         name="📖 Pokédex",
         value=(
-            "`/dex` your progress · `/dex pokemon:` a full entry (try `shiny: True`)\n"
+            "`/dex` your progress · `/dex pokemon:` an entry (unlocks fully once caught; try `shiny: True`)\n"
             "`/dexmissing` what you still need · `/move` · `/ability` · `/type`"
         ),
         inline=False,
@@ -68,7 +68,7 @@ def help():
     em.add_field(
         name="🎒 Your Pokémon",
         value=(
-            "`/profile` · `/summary` · `/box` (browse and swap) · `/party view|add|remove|swap|auto`\n"
+            "`/starter` pick your first partner · `/profile` · `/summary` · `/box` (browse and swap) · `/party view|add|remove|swap|auto`\n"
             "`/moves` · `/learn` · `/evolve` · `/nickname` · `/release` · `/train`\n"
             "`/hold` give a held item or berry · `/takeitem`"
         ),
@@ -315,7 +315,25 @@ def stat_blocks(pokemon):
     return "\n".join(f"{name:<7} {_bar(v, maximum)} {v}" for name, v in values)
 
 
-def _evolution_tree(species: classes.Species) -> str:
+HIDDEN_NAME = "?????"
+
+
+def dex_state(viewer_id: Optional[int], number: int) -> str:
+    """How far a trainer has got with a species: "caught", "seen" (came across it) or "unseen".
+
+    Unseen Pokémon stay hidden in the Pokédex, seen ones show only their name, picture and
+    types, and the full entry (stats, abilities, flavour text...) unlocks once caught.
+    """
+    if viewer_id is not None and viewer_id in USERS:
+        user = USERS[viewer_id]
+        if number in user.get("dex_caught", []):
+            return "caught"
+        if number in user.get("dex_seen", []):
+            return "seen"
+    return "unseen"
+
+
+def _evolution_tree(species: classes.Species, viewer_id: Optional[int] = None) -> str:
     root = species
     seen = set()
     while root.prevo() and root.id not in seen:
@@ -325,7 +343,9 @@ def _evolution_tree(species: classes.Species) -> str:
     lines: List[str] = []
 
     def walk(node: classes.Species, depth: int) -> None:
-        name = f"**{node.name}**" if node == species else node.name
+        known = viewer_id is None or dex_state(viewer_id, node.pokedex_number) != "unseen"
+        name = node.name if known else HIDDEN_NAME
+        name = f"**{name}**" if node == species else name
         if depth == 0:
             lines.append(name)
         else:
@@ -364,6 +384,21 @@ def pokedex(pokemon_id, shiny: bool = False, viewer_id: Optional[int] = None):
     species = pokemon_id if isinstance(pokemon_id, classes.Species) else classes.Species.load_index(pokemon_id)
     if species is None:
         return discord.Embed(title="Pokémon not found", description="Try `/dex pokemon: pikachu`.", color=0xE12005)
+    state = dex_state(viewer_id, species.pokedex_number) if viewer_id is not None else "caught"
+    if state == "unseen":
+        em = discord.Embed(title=f"#{species.pokedex_number:04d} {HIDDEN_NAME}", color=0x555555,
+                           description="You haven't come across this Pokémon yet.\n"
+                                       "Battle or try to catch wild Pokémon to fill in your Pokédex!")
+        em.set_footer(text=f"National Dex #{species.pokedex_number} · ❔ Not yet seen")
+        return em
+    if state == "seen":
+        em = discord.Embed(title=f"#{species.pokedex_number:04d} {species.name}" + (" ✨" if shiny else ""),
+                           color=_type_color(species.types),
+                           description=dex.type_badge(species.types) + "\n\n🔒 Catch it to unlock its Pokédex "
+                                       "entry: stats, abilities, evolutions and more.")
+        em.set_thumbnail(url=species.battle_sprite(shiny))
+        em.set_footer(text=f"National Dex #{species.pokedex_number} · 👁 Seen, not caught")
+        return em
     d = species.data
     title = f"#{species.pokedex_number:04d} {species.name}" + (" ✨" if shiny else "")
     desc_lines = [f"*The {species.genus}*" if species.genus else ""]
@@ -398,7 +433,7 @@ def pokedex(pokemon_id, shiny: bool = False, viewer_id: Optional[int] = None):
     nat = d.get("natDexTier")
     em.add_field(name="Showdown Tier", value=f"{tier}" + (f" · NatDex {nat}" if nat and nat != tier else ""))
     em.add_field(name="Generation", value=f"Gen {species.generation}")
-    em.add_field(name="Evolution", value=_evolution_tree(species), inline=False)
+    em.add_field(name="Evolution", value=_evolution_tree(species, viewer_id), inline=False)
     em.add_field(name="Type Defenses", value=_matchup_text(species.types), inline=False)
     formes = [f for f in d.get("otherFormes", []) if "Gmax" not in f and "Totem" not in f]
     if d.get("baseSpecies") and d["baseSpecies"] != species.name:
@@ -455,7 +490,7 @@ def dex_missing(user, gen: Optional[int] = None, page: int = 1):
     names = dex.num_index()
     lines = []
     for n in chunk:
-        name = dex.species_data()[names[n]]["name"] if n in names else "???"
+        name = dex.species_data()[names[n]]["name"] if n in names and n in seen else HIDDEN_NAME
         lines.append(f"`#{n:04d}` {name}{' 👁' if n in seen else ''}")
     scope = f"Gen {gen}" if gen in dex.GENERATION_RANGES else "National Dex"
     em = discord.Embed(title=f"Missing from your {scope} ({len(missing)})", color=0xE12005)
@@ -465,7 +500,7 @@ def dex_missing(user, gen: Optional[int] = None, page: int = 1):
         em.add_field(name="​", value="\n".join(lines[half:]) or "​")
     else:
         em.description = "You've caught them all! 🎉"
-    em.set_footer(text=f"Page {page}/{pages} · 👁 = seen")
+    em.set_footer(text=f"Page {page}/{pages} · 👁 = seen · {HIDDEN_NAME} = not come across yet")
     return em
 
 
