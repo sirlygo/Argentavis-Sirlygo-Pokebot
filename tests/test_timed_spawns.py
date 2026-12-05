@@ -90,3 +90,27 @@ def test_turning_timed_spawns_off_clears_the_timer(bot):
         assert await encounters.timed_spawn(bot.guild, now=10 ** 9) is None
         assert bot.guild.id not in encounters._next_timed
     arun(go())
+
+
+def test_wild_guide_says_how_this_server_spawns(bot, ash):
+    import discord
+    from fakes import button, selects
+
+    async def go():
+        dash = (await bot.run(ash, "setup")).sent[0]
+        await bot.click(button(dash.view, "Quick Setup"), ash, dash)
+        await bot.click(button(dash.view, "Create"), ash, dash)
+        wild = bot.guild.get_channel(guild_config.get(bot.guild.id)["spawn_channels"][0])
+        guide = wild.messages[0]
+        assert "about every **10 minutes**" in guide.embed.description
+
+        # Changing the spawn rate in /setup rewrites the guide that's already there (no new message).
+        await bot.click(button(dash.view, "Spawns"), ash, dash)
+        rate = [s for s in selects(dash.view) if not isinstance(s, discord.ui.RoleSelect)][0]
+        await bot.select(rate, ["normal"], ash, dash)
+        assert "**2%** chance" in guide.embed.description
+        rate = [s for s in selects(dash.view) if not isinstance(s, discord.ui.RoleSelect)][0]
+        await bot.select(rate, ["timed_60"], ash, dash)
+        assert "about every **hour**" in guide.embed.description
+        assert len([m for m in wild.messages if m.embed]) == 1
+    arun(go())

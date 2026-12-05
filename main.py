@@ -26,6 +26,7 @@ from discord import app_commands
 import discobot_modules.action_timers as at
 import discobot_modules.text_coloring as tc
 
+import channel_guides
 import db
 import encounters
 import guild_config
@@ -48,6 +49,7 @@ class MewBot(discord.Client):
         self.sweep_task = None
         self.board_task = None
         self.spawn_task = None
+        self.guide_task = None
 
     async def setup_hook(self) -> None:
         db.connection()
@@ -58,6 +60,7 @@ class MewBot(discord.Client):
         self.sweep_task = asyncio.create_task(self._sweep_after_ready())
         self.board_task = asyncio.create_task(board.update_loop(self))
         self.spawn_task = asyncio.create_task(encounters.timed_loop(self))
+        self.guide_task = asyncio.create_task(channel_guides.refresh_loop(self))
         dev_guild = os.environ.get("DEV_GUILD")
         if dev_guild and dev_guild.isdigit():
             guild = discord.Object(id=int(dev_guild))

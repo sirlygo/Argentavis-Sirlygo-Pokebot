@@ -432,7 +432,8 @@ class SetupDashboard(AdminView):
 
     async def _spawn_rate(self, interaction: discord.Interaction):
         guild_config.update(self.guild.id, spawn_rate=self.rate_select.values[0])
-        await self.show_dashboard(interaction, "✅ Spawn rate updated.")
+        await self.show_dashboard(interaction, "✅ Spawn rate updated. The channel guides now say so too.")
+        await channel_guides.refresh_existing(self.guild)  # after answering: Discord wants a reply within 3 s
 
     async def _cooldown(self, interaction: discord.Interaction):
         guild_config.update(self.guild.id, spawn_cooldown=int(self.cooldown_select.values[0]))

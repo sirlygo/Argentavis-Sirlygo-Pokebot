@@ -34,7 +34,29 @@ def _links(guild: discord.Guild) -> Dict[str, str]:
         "leaderboard": mention(config.get("leaderboard_channel")),
         "auction": mention(config.get("auction_channel")),
     }
+    links.update(_spawn_wording(guild.id))
     return {k: v for k, v in links.items() if v}
+
+
+def _every(seconds: int) -> str:
+    minutes = seconds // 60
+    return "hour" if minutes == 60 else f"{minutes} minutes"
+
+
+def _spawn_wording(guild_id: int) -> Dict[str, str]:
+    """How this server's wild Pokémon appear: "when" fits in a sentence, "how" opens the wild guide."""
+    rate = guild_config.get(guild_id).get("spawn_rate", "normal")
+    interval = guild_config.timed_interval(guild_id)
+    if rate == "off":
+        return {"spawn_when": "(wild spawns are paused right now)",
+                "spawn_how": "Wild spawns are paused right now. An admin can turn them back on in `/setup`."}
+    if interval:
+        return {"spawn_when": f"about every {_every(interval)}",
+                "spawn_how": f"A wild Pokémon turns up here about every **{_every(interval)}**. "
+                             "The exact time is random, so check back often!"}
+    chance = guild_config.spawn_probability(guild_id) * 100
+    return {"spawn_when": "as people chat",
+            "spawn_how": f"Keep chatting: every message has a **{chance:g}%** chance to make a wild Pokémon appear."}
 
 
 def welcome(links: Dict[str, str]) -> discord.Embed:
@@ -51,7 +73,8 @@ def welcome(links: Dict[str, str]) -> discord.Embed:
         title="🌴 Welcome to your Pokémon adventure!",
         color=RED,
         description=(
-            f"Wild Pokémon appear in {spawn} every so often, and chatting earns you **BP** to spend in the shop.\n\n"
+            f"Wild Pokémon appear in {spawn} {links.get('spawn_when', 'every so often')}, "
+            "and chatting earns you **BP** to spend in the shop.\n\n"
             "**Getting started**\n"
             "1. `/profile` to make your trainer card (you get 5 Poké Balls)\n"
             "2. Catch a wild Pokémon with the ball buttons, or battle it first to weaken it\n"
@@ -71,7 +94,7 @@ def wild(links: Dict[str, str]) -> discord.Embed:
         title="🌿 Wild Pokémon appear here!",
         color=GREEN,
         description=(
-            "Wild Pokémon turn up here at random every so often, so check back!\n\n"
+            links.get("spawn_how", "Wild Pokémon turn up here at random every so often, so check back!") + "\n\n"
             "**When one shows up**\n"
             "⚔️ **Battle** it with your party to weaken it first (easier to catch)\n"
             "🔴 **Poké Ball** · 🔵 **Great Ball** · 🟡 **Ultra Ball** to throw one straight away\n"
@@ -167,6 +190,29 @@ def targets(guild: discord.Guild) -> List[Tuple[str, discord.abc.Messageable]]:
             seen.add((key, channel.id))
             out.append((key, channel))
     return out
+
+
+async def refresh_existing(guild: discord.Guild) -> None:
+    """Re-render the guides Mew already posted (after a restart or a settings change). Never posts new ones."""
+    links = _links(guild)
+    guides = guild_config.get(guild.id).get("guides") or {}
+    for key, channel in targets(guild):
+        message_id = guides.get(f"{key}:{channel.id}")
+        if message_id:
+            try:
+                await channel.get_partial_message(message_id).edit(embed=BUILDERS[key](links))
+            except discord.HTTPException:
+                pass  # deleted or no permission: 📘 Post Guides in /setup reposts it
+
+
+async def refresh_loop(client: discord.Client) -> None:
+    """Once after connecting, bring every posted guide up to date with this version's text."""
+    await client.wait_until_ready()
+    for guild in list(client.guilds):
+        try:
+            await refresh_existing(guild)
+        except Exception as error:  # one server's problem shouldn't stop the others
+            print(f"Guide refresh failed in {guild.id}: {error!r}")
 
 
 async def post_all(guild: discord.Guild, update_existing: bool = False) -> Tuple[List[str], List[str], List[str]]:
